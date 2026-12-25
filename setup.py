@@ -17,8 +17,8 @@ def get_requirements() ->List[str]:
 setup(
     name = "flipkart",
     version= "0.0.1",
-    author="Abhishek Jaiswal",
-    author_email="abhishekiitpmc03@gmail.com",
+    author="Ravindra Bhati",
+    author_email="ravindrabhati1007@gmail.com",
     packages=find_packages(),
     install_requires=get_requirements()
 )

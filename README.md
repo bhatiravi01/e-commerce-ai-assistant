@@ -36,7 +36,7 @@ An intelligent chatbot that provides personalized product recommendations and an
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/Abhi6294-jais/Flip_chatbot.git
+   git clone https://github.com/bhatiravi01/e-commerce-ai-assistant
    cd Flip_chatbot
    ```
 

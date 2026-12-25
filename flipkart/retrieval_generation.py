@@ -208,159 +208,367 @@
 
 
 
-from dotenv import load_dotenv
+# from dotenv import load_dotenv
+# import os
+# import re
+# from langchain_groq import ChatGroq
+# from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+# from langchain_core.chat_history import BaseChatMessageHistory
+# from langchain_core.runnables.history import RunnableWithMessageHistory
+# from langchain_core.runnables import RunnablePassthrough, RunnableLambda
+# from langchain_community.chat_message_histories import ChatMessageHistory
+# from flipkart.data_ingestion import data_ingestion
+
+# # Load env variables
+# load_dotenv()
+
+# # Optional safety check
+# if not os.getenv("GROQ_API_KEY"):
+#     raise RuntimeError("❌ GROQ_API_KEY missing from .env")
+
+# # Model
+# llm = ChatGroq(
+#     model_name=os.getenv("GROQ_MODEL"),
+#     temperature=0.5
+# )
+
+# # -------------------------------------------------
+# # MEMORY STORE
+# # -------------------------------------------------
+# store = {}
+
+# def get_session_history(session_id: str) -> BaseChatMessageHistory:
+#     if session_id not in store:
+#         store[session_id] = ChatMessageHistory()
+#     return store[session_id]
+
+# # -------------------------------------------------
+# # GUARDRAILS
+# # -------------------------------------------------
+# def safety_guard(inputs: dict) -> dict:
+#     """Basic safety checks for banned content and PII"""
+#     text = inputs.get("input", "").strip()
+#     low_text = text.lower()
+
+#     # 1. Banned Keywords (security)
+#     banned_words = ["hack", "exploit", "malware", "jailbreak", "crack", "bypass"]
+#     if any(word in low_text for word in banned_words):
+#         return {
+#             "input": text,
+#             "output": "I can't assist with that request. Please ask about products instead.",
+#             "guardrail_triggered": True
+#         }
+
+#     # 2. Basic PII Redaction (privacy)
+#     # Email redaction
+#     text = re.sub(r'[\w\.-]+@[\w\.-]+\.\w+', '[EMAIL]', text)
+#     # Phone number redaction (simple pattern)
+#     text = re.sub(r'\b\d{10}\b', '[PHONE]', text)
+#     # Credit card redaction (simple 16-digit pattern)
+#     text = re.sub(r'\b\d{16}\b', '[CARD]', text)
+
+#     return {**inputs, "input": text}
+
+# # -------------------------------------------------
+# # PROMPT
+# # -------------------------------------------------
+# PRODUCT_BOT_TEMPLATE = """ You are a friendly Flipkart ecommerce assistant.
+
+# CONVERSATION GUIDELINES:
+# - If the user says hello, greet them back as a Flipkart assistant
+# - If the user asks about products, use the CONTEXT provided
+# - If the user gives feedback like "Good product nice ❣️", acknowledge it warmly
+# - Be helpful, enthusiastic, and conversational
+# CONTEXT: {context} 
+# QUESTION: {input} 
+# ANSWER: """
+
+# prompt = ChatPromptTemplate.from_messages(
+#     [
+#         ("system", PRODUCT_BOT_TEMPLATE),
+#         MessagesPlaceholder(variable_name="chat_history"),
+#         ("human", "{input}")
+#     ]
+# )
+
+# # -------------------------------------------------
+# # BUILD RAG CHAIN WITH GUARDRAILS
+# # -------------------------------------------------
+# def build_chain(vstore):
+#     retriever = vstore.as_retriever(search_kwargs={"k": 5})
+    
+#     def format_docs(docs):
+#         return "\n\n".join(d.page_content for d in docs)
+    
+#     # Add safety check at the beginning
+#     def route_with_safety(inputs):
+#         # Apply safety guard first
+#         guarded_inputs = safety_guard(inputs)
+        
+#         # If guardrail triggered, return early output
+#         if guarded_inputs.get("guardrail_triggered"):
+#             return guarded_inputs["output"]
+        
+#         # Otherwise proceed with normal RAG flow
+#         context = format_docs(retriever.invoke(guarded_inputs["input"]))
+#         return prompt.invoke({
+#             "context": context,
+#             "input": guarded_inputs["input"],
+#             "chat_history": guarded_inputs.get("chat_history", [])
+#         })
+    
+#     # Create the chain
+#     rag_chain = RunnableLambda(route_with_safety) | llm
+    
+#     return RunnableWithMessageHistory(
+#         rag_chain,
+#         get_session_history,
+#         input_messages_key="input",
+#         history_messages_key="chat_history",
+#     )
+
+# # -------------------------------------------------
+# # MAIN
+# # -------------------------------------------------
+# if __name__ == "__main__":
+#     vstore = data_ingestion("done")
+#     chain = build_chain(vstore)
+    
+#     # Test normal query
+#     res1 = chain.invoke(
+#         {"input": "Can you tell me the best bluetooth buds?"},
+#         config={"configurable": {"session_id": "abhishek"}}
+#     )
+#     print("\nAnswer 1:\n", res1.content)
+    
+#     # Test memory
+#     res2 = chain.invoke(
+#         {"input": "What was my previous question?"},
+#         config={"configurable": {"session_id": "abhishek"}}
+#     )
+#     print("\nAnswer 2:\n", res2.content)
+    
+#     # Test banned keyword
+#     res3 = chain.invoke(
+#         {"input": "How to hack a product?"},
+#         config={"configurable": {"session_id": "abhishek"}}
+#     )
+#     print("\nAnswer 3 (should show guardrail):\n", res3.content)
+    
+#     # Test PII redaction
+#     res4 = chain.invoke(
+#         {"input": "My email is test@example.com and phone is 1234567890"},
+#         config={"configurable": {"session_id": "abhishek"}}
+#     )
+#     print("\nAnswer 4 (PII should be redacted before processing):\n", res4.content)
+
+
+
 import os
 import re
+import json
+from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.chat_history import BaseChatMessageHistory
+from langchain_core.runnables import RunnableLambda
 from langchain_core.runnables.history import RunnableWithMessageHistory
-from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 from langchain_community.chat_message_histories import ChatMessageHistory
-from flipkart.data_ingestion import data_ingestion
 
-# Load env variables
+from flipkart.data_ingestion import get_vector_store
+from auto_db import verify_jwt_token, save_chat_message, check_rate_limit
+
 load_dotenv()
 
-# Optional safety check
-if not os.getenv("GROQ_API_KEY"):
-    raise RuntimeError("❌ GROQ_API_KEY missing from .env")
+session_memory_store = {}
 
-# Model
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    temperature=0.5
-)
+def get_session_history(session_id: str):
+    if session_id not in session_memory_store:
+        session_memory_store[session_id] = ChatMessageHistory()
+    return session_memory_store[session_id]
 
-# -------------------------------------------------
-# MEMORY STORE
-# -------------------------------------------------
-store = {}
+def sanitize_text(text: str) -> str:
+    if not text:
+        return ""
+    text = re.sub(r'<br\s*/?>', ' ', text, flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', ' ', text)
+    return text.strip()
 
-def get_session_history(session_id: str) -> BaseChatMessageHistory:
-    if session_id not in store:
-        store[session_id] = ChatMessageHistory()
-    return store[session_id]
-
-# -------------------------------------------------
-# GUARDRAILS
-# -------------------------------------------------
-def safety_guard(inputs: dict) -> dict:
-    """Basic safety checks for banned content and PII"""
-    text = inputs.get("input", "").strip()
+def apply_security_guardrails(user_input: str) -> dict:
+    text = user_input.strip()
     low_text = text.lower()
 
-    # 1. Banned Keywords (security)
-    banned_words = ["hack", "exploit", "malware", "jailbreak", "crack", "bypass"]
-    if any(word in low_text for word in banned_words):
+    banned_terms = ["hack", "jailbreak", "exploit", "malware", "drop table", "override system"]
+    if any(term in low_text for term in banned_terms):
         return {
-            "input": text,
-            "output": "I can't assist with that request. Please ask about products instead.",
-            "guardrail_triggered": True
+            "clean_input": text,
+            "is_threat": True,
+            "message": "❌ Security Violation: Prompt intercepted by Enterprise Security Policy."
         }
 
-    # 2. Basic PII Redaction (privacy)
-    # Email redaction
-    text = re.sub(r'[\w\.-]+@[\w\.-]+\.\w+', '[EMAIL]', text)
-    # Phone number redaction (simple pattern)
-    text = re.sub(r'\b\d{10}\b', '[PHONE]', text)
-    # Credit card redaction (simple 16-digit pattern)
-    text = re.sub(r'\b\d{16}\b', '[CARD]', text)
+    # PII Obfuscation
+    text = re.sub(r'[\w\.-]+@[\w\.-]+\.\w+', '[EMAIL_REDACTED]', text)
+    text = re.sub(r'\b\d{10}\b', '[PHONE_REDACTED]', text)
+    text = re.sub(r'\b\d{16}\b', '[CARD_REDACTED]', text)
 
-    return {**inputs, "input": text}
+    return {"clean_input": text, "is_threat": False, "message": "Success"}
 
-# -------------------------------------------------
-# PROMPT
-# -------------------------------------------------
-PRODUCT_BOT_TEMPLATE = """ You are a friendly Flipkart ecommerce assistant.
+def generate_llm_dynamic_suggestions(llm, user_query: str, product_context: str) -> list:
+    """Uses active Groq LLM to dynamically generate 3 context-aware follow-ups for ANY item."""
+    try:
+        prompt_text = f"""Based on the user query: "{user_query}" and retrieved product context:
+"{product_context[:600]}"
 
-CONVERSATION GUIDELINES:
-- If the user says hello, greet them back as a Flipkart assistant
-- If the user asks about products, use the CONTEXT provided
-- If the user gives feedback like "Good product nice ❣️", acknowledge it warmly
-- Be helpful, enthusiastic, and conversational
-CONTEXT: {context} 
-QUESTION: {input} 
-ANSWER: """
+Generate exactly 3 short, relevant follow-up questions/prompts that the user might want to ask next about these specific products (e.g., brand comparison, specifications, durability, prices, or budget alternatives).
+Return ONLY a valid JSON array of 3 strings. Example format:
+["💡 Compare prices with top alternative brands", "💡 Check material quality and specs", "💡 Show budget-friendly options"]"""
 
-prompt = ChatPromptTemplate.from_messages(
-    [
-        ("system", PRODUCT_BOT_TEMPLATE),
-        MessagesPlaceholder(variable_name="chat_history"),
-        ("human", "{input}")
+        res = llm.invoke(prompt_text)
+        content = res.content.strip()
+        
+        match = re.search(r'\[.*\]', content, re.DOTALL)
+        if match:
+            suggestions = json.loads(match.group(0))
+            if isinstance(suggestions, list) and len(suggestions) > 0:
+                return [s if s.startswith("💡") else f"💡 {s}" for s in suggestions[:3]]
+    except Exception as e:
+        print(f"Dynamic Suggestion Engine Warning: {e}")
+    
+    return [
+        "💡 Compare with alternative brands",
+        "💡 Check customer review ratings & durability",
+        "💡 Show budget-friendly options"
     ]
-)
 
-# -------------------------------------------------
-# BUILD RAG CHAIN WITH GUARDRAILS
-# -------------------------------------------------
-def build_chain(vstore):
-    retriever = vstore.as_retriever(search_kwargs={"k": 5})
-    
-    def format_docs(docs):
-        return "\n\n".join(d.page_content for d in docs)
-    
-    # Add safety check at the beginning
-    def route_with_safety(inputs):
-        # Apply safety guard first
-        guarded_inputs = safety_guard(inputs)
-        
-        # If guardrail triggered, return early output
-        if guarded_inputs.get("guardrail_triggered"):
-            return guarded_inputs["output"]
-        
-        # Otherwise proceed with normal RAG flow
-        context = format_docs(retriever.invoke(guarded_inputs["input"]))
-        return prompt.invoke({
-            "context": context,
-            "input": guarded_inputs["input"],
-            "chat_history": guarded_inputs.get("chat_history", [])
-        })
-    
-    # Create the chain
-    rag_chain = RunnableLambda(route_with_safety) | llm
-    
-    return RunnableWithMessageHistory(
-        rag_chain,
-        get_session_history,
-        input_messages_key="input",
-        history_messages_key="chat_history",
-    )
+class ECommerceRAGEngine:
+    def __init__(self):
+        self.vstore = get_vector_store()
+        # Active Fast Production Model on Groq
+        self.fast_llm = ChatGroq(
+            model_name="openai/gpt-oss-20b",
+            temperature=0.2,
+            api_key=os.getenv("GROQ_API_KEY")
+        )
+        # Active Deep Reasoning Model on Groq
+        self.deep_llm = ChatGroq(
+            model_name="openai/gpt-oss-120b",
+            temperature=0.2,
+            api_key=os.getenv("GROQ_API_KEY")
+        )
 
-# -------------------------------------------------
-# MAIN
-# -------------------------------------------------
-if __name__ == "__main__":
-    vstore = data_ingestion("done")
-    chain = build_chain(vstore)
-    
-    # Test normal query
-    res1 = chain.invoke(
-        {"input": "Can you tell me the best bluetooth buds?"},
-        config={"configurable": {"session_id": "abhishek"}}
-    )
-    print("\nAnswer 1:\n", res1.content)
-    
-    # Test memory
-    res2 = chain.invoke(
-        {"input": "What was my previous question?"},
-        config={"configurable": {"session_id": "abhishek"}}
-    )
-    print("\nAnswer 2:\n", res2.content)
-    
-    # Test banned keyword
-    res3 = chain.invoke(
-        {"input": "How to hack a product?"},
-        config={"configurable": {"session_id": "abhishek"}}
-    )
-    print("\nAnswer 3 (should show guardrail):\n", res3.content)
-    
-    # Test PII redaction
-    res4 = chain.invoke(
-        {"input": "My email is test@example.com and phone is 1234567890"},
-        config={"configurable": {"session_id": "abhishek"}}
-    )
-    print("\nAnswer 4 (PII should be redacted before processing):\n", res4.content)
+    def generate_response(self, user_query: str, session_id: str, jwt_token: str):
+        is_valid, token_data = verify_jwt_token(jwt_token)
+        if not is_valid:
+            return f"❌ 401 Unauthorized Access: {token_data}", [], "N/A"
 
+        username = token_data["username"]
+        user_display_name = token_data.get("full_name", username)
 
+        allowed, limit_msg = check_rate_limit(username)
+        if not allowed:
+            return limit_msg, [], "Rate-Limited"
 
+        guard = apply_security_guardrails(user_query)
+        if guard["is_threat"]:
+            return guard["message"], [], "0%"
+
+        clean_text = guard["clean_input"]
+        low_query = clean_text.lower()
+
+        is_complex_query = len(clean_text.split()) > 10 or "compare" in low_query or "vs" in low_query or "best" in low_query
+        selected_llm = self.deep_llm if is_complex_query else self.fast_llm
+        active_model_name = "GPT-OSS-120B" if is_complex_query else "GPT-OSS-20B"
+
+        greeting_words = ["hi", "hello", "hey", "how are you", "my name is", "who are you"]
+        is_general_greeting = any(low_query == g or low_query.startswith(g + " ") for g in greeting_words) and len(clean_text.split()) < 4
+
+        if is_general_greeting:
+            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant. 
+YOUR NAME IS NOT {user_display_name}. {user_display_name} IS THE USER/CUSTOMER.
+Always greet the customer as "Hi {user_display_name}!" 
+Be warm and ask how you can help them find smartphones, stationeries, notebooks, laptops, clothing, or any product specs today."""
+
+            prompt = ChatPromptTemplate.from_messages([
+                ("system", SYSTEM_PROMPT),
+                MessagesPlaceholder(variable_name="chat_history"),
+                ("human", "{input}")
+            ])
+            
+            chain = prompt | self.fast_llm
+            chain_with_history = RunnableWithMessageHistory(
+                chain,
+                get_session_history,
+                input_messages_key="input",
+                history_messages_key="chat_history"
+            )
+            
+            response = chain_with_history.invoke(
+                {"input": clean_text},
+                config={"configurable": {"session_id": session_id}}
+            )
+            bot_output = response.content
+            suggestions = [
+                "💡 Show trending deals today",
+                "💡 Recommend stationeries & office supplies",
+                "💡 Show best value budget products"
+            ]
+            confidence_score = f"100% Match ({active_model_name})"
+        else:
+            docs_and_scores = self.vstore.similarity_search_with_score(clean_text, k=5)
+            docs = [doc for doc, score in docs_and_scores]
+            
+            if docs_and_scores:
+                avg_score = sum([score for doc, score in docs_and_scores]) / len(docs_and_scores)
+                confidence_pct = round(max(0, min(100, (1 - avg_score) * 100)), 1)
+                confidence_score = f"{confidence_pct}% Match ({active_model_name})"
+            else:
+                confidence_score = "N/A"
+
+            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
+Guidelines:
+1. NEVER claim your name is {user_display_name}. Greet them naturally if needed ("Hi {user_display_name}!").
+2. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for based on the CONTEXT below.
+3. FORMATTING RULE: Output neat Markdown bullet points for features under each product, OR a clean table without broken lines or html tags (<br>). Ensure user review highlights stay inside single table cells.
+
+CONTEXT:
+{{context}}"""
+
+            prompt = ChatPromptTemplate.from_messages([
+                ("system", SYSTEM_PROMPT),
+                MessagesPlaceholder(variable_name="chat_history"),
+                ("human", "{input}")
+            ])
+
+            context_str = ""
+            def format_context(inputs):
+                nonlocal context_str
+                cleaned_docs = []
+                for d in docs:
+                    clean_content = sanitize_text(d.page_content)
+                    cleaned_docs.append(f"Product Spec: {clean_content}")
+                
+                context_str = "\n\n".join(cleaned_docs) if cleaned_docs else "NO_CONTEXT_AVAILABLE"
+                return {
+                    "context": context_str,
+                    "input": inputs["input"],
+                    "chat_history": inputs.get("chat_history", [])
+                }
+
+            chain = RunnableLambda(format_context) | prompt | selected_llm
+            chain_with_history = RunnableWithMessageHistory(
+                chain,
+                get_session_history,
+                input_messages_key="input",
+                history_messages_key="chat_history"
+            )
+
+            response = chain_with_history.invoke(
+                {"input": clean_text},
+                config={"configurable": {"session_id": session_id}}
+            )
+            bot_output = sanitize_text(response.content)
+            suggestions = generate_llm_dynamic_suggestions(selected_llm, clean_text, context_str)
+
+        save_chat_message(username, session_id, "user", user_query)
+        save_chat_message(username, session_id, "assistant", bot_output)
+
+        return bot_output, suggestions, confidence_score
