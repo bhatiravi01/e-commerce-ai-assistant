@@ -11,4 +11,5 @@ torch
 pandas
 python-dotenv
 -e .
-
+bcrypt
+PyJWT
