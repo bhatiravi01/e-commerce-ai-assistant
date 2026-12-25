@@ -362,8 +362,6 @@
 #     )
 #     print("\nAnswer 4 (PII should be redacted before processing):\n", res4.content)
 
-
-
 import os
 import re
 import json
@@ -380,11 +378,14 @@ from auto_db import verify_jwt_token, save_chat_message, check_rate_limit
 load_dotenv()
 
 session_memory_store = {}
+low_confidence_streak = {}  # Tracks consecutive < 0.60 queries per session_id
+
 
 def get_session_history(session_id: str):
     if session_id not in session_memory_store:
         session_memory_store[session_id] = ChatMessageHistory()
     return session_memory_store[session_id]
+
 
 def sanitize_text(text: str) -> str:
     if not text:
@@ -392,6 +393,7 @@ def sanitize_text(text: str) -> str:
     text = re.sub(r'<br\s*/?>', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'<[^>]+>', ' ', text)
     return text.strip()
+
 
 def apply_security_guardrails(user_input: str) -> dict:
     text = user_input.strip()
@@ -412,6 +414,7 @@ def apply_security_guardrails(user_input: str) -> dict:
 
     return {"clean_input": text, "is_threat": False, "message": "Success"}
 
+
 def generate_llm_dynamic_suggestions(llm, user_query: str, product_context: str) -> list:
     """Uses active Groq LLM to dynamically generate 3 context-aware follow-ups for ANY item."""
     try:
@@ -424,7 +427,7 @@ Return ONLY a valid JSON array of 3 strings. Example format:
 
         res = llm.invoke(prompt_text)
         content = res.content.strip()
-        
+
         match = re.search(r'\[.*\]', content, re.DOTALL)
         if match:
             suggestions = json.loads(match.group(0))
@@ -432,12 +435,13 @@ Return ONLY a valid JSON array of 3 strings. Example format:
                 return [s if s.startswith("💡") else f"💡 {s}" for s in suggestions[:3]]
     except Exception as e:
         print(f"Dynamic Suggestion Engine Warning: {e}")
-    
+
     return [
         "💡 Compare with alternative brands",
         "💡 Check customer review ratings & durability",
         "💡 Show budget-friendly options"
     ]
+
 
 class ECommerceRAGEngine:
     def __init__(self):
@@ -474,12 +478,20 @@ class ECommerceRAGEngine:
         clean_text = guard["clean_input"]
         low_query = clean_text.lower()
 
-        is_complex_query = len(clean_text.split()) > 10 or "compare" in low_query or "vs" in low_query or "best" in low_query
+        is_complex_query = (
+            len(clean_text.split()) > 10
+            or "compare" in low_query
+            or "vs" in low_query
+            or "best" in low_query
+        )
         selected_llm = self.deep_llm if is_complex_query else self.fast_llm
         active_model_name = "GPT-OSS-120B" if is_complex_query else "GPT-OSS-20B"
 
         greeting_words = ["hi", "hello", "hey", "how are you", "my name is", "who are you"]
-        is_general_greeting = any(low_query == g or low_query.startswith(g + " ") for g in greeting_words) and len(clean_text.split()) < 4
+        is_general_greeting = (
+            any(low_query == g or low_query.startswith(g + " ") for g in greeting_words)
+            and len(clean_text.split()) < 4
+        )
 
         if is_general_greeting:
             SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant. 
@@ -492,7 +504,7 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 MessagesPlaceholder(variable_name="chat_history"),
                 ("human", "{input}")
             ])
-            
+
             chain = prompt | self.fast_llm
             chain_with_history = RunnableWithMessageHistory(
                 chain,
@@ -500,7 +512,7 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 input_messages_key="input",
                 history_messages_key="chat_history"
             )
-            
+
             response = chain_with_history.invoke(
                 {"input": clean_text},
                 config={"configurable": {"session_id": session_id}}
@@ -511,17 +523,57 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 "💡 Recommend stationeries & office supplies",
                 "💡 Show best value budget products"
             ]
+            confidence_pct = 100.0
             confidence_score = f"100% Match ({active_model_name})"
         else:
             docs_and_scores = self.vstore.similarity_search_with_score(clean_text, k=5)
             docs = [doc for doc, score in docs_and_scores]
-            
+
             if docs_and_scores:
-                avg_score = sum([score for doc, score in docs_and_scores]) / len(docs_and_scores)
-                confidence_pct = round(max(0, min(100, (1 - avg_score) * 100)), 1)
+                # AstraDB returns cosine similarity (0.0 to 1.0, higher is better)
+                avg_score = sum(float(score) for _, score in docs_and_scores) / len(docs_and_scores)
+                confidence_pct = round(max(0.0, min(100.0, avg_score * 100)), 1)
                 confidence_score = f"{confidence_pct}% Match ({active_model_name})"
             else:
-                confidence_score = "N/A"
+                avg_score = 0.0
+                confidence_pct = 0.0
+                confidence_score = f"0.0% Match ({active_model_name})"
+
+            # --- Low-Confidence (< 0.60) & 3-Strike Out-of-Domain Fallback ---
+            if avg_score < 0.60:
+                streak = low_confidence_streak.get(session_id, 0) + 1
+                low_confidence_streak[session_id] = streak
+
+                if streak > 3:
+                    bot_output = (
+                        f"🚫 **Out of Domain ({confidence_pct}% confidence):** "
+                        f"We've had **{streak} consecutive queries** without a strong match in our product catalog. "
+                        "This topic appears to be outside our e-commerce domain.\n\n"
+                        "Try asking about **smartphones, laptops, audio gear, home essentials, fashion, or stationery**."
+                    )
+                    suggestions = [
+                        "💡 Show top-rated smartphones under ₹20,000",
+                        "💡 Compare wireless earbuds by battery life",
+                        "💡 Recommend bestselling laptops for students"
+                    ]
+                else:
+                    bot_output = (
+                        f"🤔 **Low Confidence ({confidence_pct}% — Attempt {streak}/3):** "
+                        "I couldn't find a strong enough match for that query. "
+                        "Could you **specify a bit more**—for example, the **product category, brand, budget, or key feature** you're looking for?"
+                    )
+                    suggestions = [
+                        "💡 Specify product type (e.g., phone, laptop, shoes)",
+                        "💡 Add a budget range (e.g., under ₹15,000)",
+                        "💡 Mention a brand or must-have feature"
+                    ]
+
+                save_chat_message(username, session_id, "user", user_query)
+                save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)
+                return bot_output, suggestions, confidence_score
+
+            # High confidence (>= 0.60): reset consecutive low-confidence streak
+            low_confidence_streak[session_id] = 0
 
             SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
 Guidelines:
@@ -539,13 +591,14 @@ CONTEXT:
             ])
 
             context_str = ""
+
             def format_context(inputs):
                 nonlocal context_str
                 cleaned_docs = []
                 for d in docs:
                     clean_content = sanitize_text(d.page_content)
                     cleaned_docs.append(f"Product Spec: {clean_content}")
-                
+
                 context_str = "\n\n".join(cleaned_docs) if cleaned_docs else "NO_CONTEXT_AVAILABLE"
                 return {
                     "context": context_str,
@@ -569,6 +622,6 @@ CONTEXT:
             suggestions = generate_llm_dynamic_suggestions(selected_llm, clean_text, context_str)
 
         save_chat_message(username, session_id, "user", user_query)
-        save_chat_message(username, session_id, "assistant", bot_output)
+        save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)
 
         return bot_output, suggestions, confidence_score
