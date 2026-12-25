@@ -6,7 +6,6 @@ import smtplib
 import random
 import os
 import time
-import threading
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
@@ -14,33 +13,43 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DB_NAME = "app_database.db"
-JWT_SECRET = "super_secret_iitp_jwt_key_2026"
+JWT_SECRET = os.getenv("JWT_SECRET", "super_secret_iitp_jwt_key_2026")
 JWT_ALGORITHM = "HS256"
-
-SENDER_EMAIL = os.getenv("SENDER_EMAIL", "")
-SENDER_PASSWORD = os.getenv("SENDER_PASSWORD", "")
 
 USER_RATE_LIMITS = {}
 RATE_LIMIT_MAX = 10
 RATE_LIMIT_WINDOW = 60
 
+
+def _get_secret(key: str, default: str = "") -> str:
+    val = os.getenv(key, "").strip()
+    if not val:
+        try:
+            import streamlit as st
+            val = str(st.secrets.get(key, "")).strip()
+        except Exception:
+            pass
+    return val or default
+
+
 def check_rate_limit(username: str) -> tuple[bool, str]:
     now = time.time()
     user_requests = USER_RATE_LIMITS.get(username, [])
-    user_requests = [req_time for req_time in user_requests if now - req_time < RATE_LIMIT_WINDOW]
-    
+    user_requests = [t for t in user_requests if now - t < RATE_LIMIT_WINDOW]
+
     if len(user_requests) >= RATE_LIMIT_MAX:
         USER_RATE_LIMITS[username] = user_requests
         return False, f"HTTP 429: Rate limit exceeded ({RATE_LIMIT_MAX} req/min). Please wait."
-    
+
     user_requests.append(now)
     USER_RATE_LIMITS[username] = user_requests
     return True, "Allowed"
 
+
 def init_db():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,7 +60,7 @@ def init_db():
             role TEXT DEFAULT 'user'
         )
     ''')
-    
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS otp_verification (
             email TEXT PRIMARY KEY,
@@ -67,54 +76,69 @@ def init_db():
             session_id TEXT NOT NULL,
             role TEXT NOT NULL,
             content TEXT NOT NULL,
+            confidence REAL DEFAULT NULL,
             timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     ''')
-    
+
+    # Safe migration if chat_history already exists without confidence column
+    try:
+        cursor.execute("ALTER TABLE chat_history ADD COLUMN confidence REAL DEFAULT NULL")
+    except sqlite3.OperationalError:
+        pass
+
     conn.commit()
     conn.close()
 
+
 init_db()
 
-def _send_email_thread(to_email, subject, body_html):
-    clean_pass = SENDER_PASSWORD.replace(" ", "").strip()
-    clean_sender = SENDER_EMAIL.strip()
-    
-    if not clean_sender or not clean_pass:
-        print("⚠️ [SMTP Warning] SENDER_EMAIL or SENDER_PASSWORD missing in .env file.")
-        return
+
+def _send_email_sync(to_email: str, subject: str, body_html: str) -> tuple[bool, str]:
+    sender = _get_secret("SENDER_EMAIL")
+    password = _get_secret("SENDER_PASSWORD").replace(" ", "")
+
+    if not sender or not password:
+        print("⚠️ [SMTP Warning] SENDER_EMAIL or SENDER_PASSWORD missing.", flush=True)
+        return False, "Email credentials missing on server."
+
     try:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
-        msg["From"] = f"Enterprise AI Assistant <{clean_sender}>"
+        msg["From"] = f"Enterprise AI Assistant <{sender}>"
         msg["To"] = to_email
         msg.attach(MIMEText(body_html, "html"))
 
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as server:
-            server.login(clean_sender, clean_pass)
-            server.sendmail(clean_sender, to_email, msg.as_string())
-        print(f"✅ Email delivered asynchronously to: {to_email}")
-    except Exception as e:
-        print(f"❌ SMTP Error: {e}")
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
+            server.login(sender, password)
+            server.sendmail(sender, to_email, msg.as_string())
 
-def dispatch_async_email(to_email, subject, body_html):
-    worker = threading.Thread(target=_send_email_thread, args=(to_email, subject, body_html), daemon=True)
-    worker.start()
+        print(f"✅ Email delivered to: {to_email}", flush=True)
+        return True, "Delivered"
+    except Exception as e:
+        print(f"❌ SMTP Error: {e}", flush=True)
+        return False, str(e)
+
+
+def dispatch_async_email(to_email: str, subject: str, body_html: str) -> tuple[bool, str]:
+    # Synchronous send ensures Streamlit Cloud doesn't kill a daemon thread mid-SMTP
+    return _send_email_sync(to_email, subject, body_html)
+
 
 def register_user(username, full_name, email, password):
     u_clean = username.strip().lower()
     e_clean = email.strip().lower()
-    
+
     if not u_clean or not e_clean or not password.strip():
         return False, "All fields are required!"
 
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    hashed = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
     try:
         cursor.execute(
-            "INSERT INTO users (username, full_name, email, password_hash) VALUES (?, ?, ?, ?)", 
-            (u_clean, full_name.strip(), e_clean, hashed)
+            "INSERT INTO users (username, full_name, email, password_hash) VALUES (?, ?, ?, ?)",
+            (u_clean, full_name.strip(), e_clean, hashed),
         )
         conn.commit()
         conn.close()
@@ -126,14 +150,17 @@ def register_user(username, full_name, email, password):
             <p>Your account has been registered with username: <code>{u_clean}</code>.</p>
         </div>
         """
-        dispatch_async_email(e_clean, "Welcome to Enterprise AI Platform!", welcome_html)
-        return True, "Account registered successfully! Welcome email sent."
+        ok, _ = dispatch_async_email(e_clean, "Welcome to Enterprise AI Platform!", welcome_html)
+        if ok:
+            return True, "Account registered successfully! Welcome email sent."
+        return True, "Account registered successfully! You can log in now."
     except sqlite3.IntegrityError as e:
         conn.close()
         err_msg = str(e)
         if "email" in err_msg:
             return False, "This Email ID is already registered!"
         return False, "Username already taken! Choose another."
+
 
 def send_password_reset_otp(email):
     e_clean = email.strip().lower()
@@ -147,7 +174,7 @@ def send_password_reset_otp(email):
     if not user:
         conn.close()
         return False, "No account registered with this Email ID!"
-    
+
     otp = str(random.randint(100000, 999999))
     cursor.execute("REPLACE INTO otp_verification (email, otp) VALUES (?, ?)", (e_clean, otp))
     conn.commit()
@@ -160,9 +187,12 @@ def send_password_reset_otp(email):
         <p>Your 6-digit OTP code is: <b style="font-size: 20px; color: #1a73e8;">{otp}</b></p>
     </div>
     """
-    dispatch_async_email(e_clean, "Your Password Reset OTP Code", otp_html)
-    print(f"\n🔑 RESET OTP FOR {e_clean}: {otp}\n")
-    return True, f"Verification OTP code sent to {e_clean}!"
+    ok, err = dispatch_async_email(e_clean, "Your Password Reset OTP Code", otp_html)
+    print(f"🔑 RESET OTP FOR {e_clean}: {otp}", flush=True)
+    if ok:
+        return True, f"Verification OTP code sent to {e_clean}!"
+    return False, f"Could not send OTP email ({err}). Check server logs."
+
 
 def verify_otp_and_reset_password(email, otp, new_password):
     e_clean = email.strip().lower()
@@ -173,17 +203,18 @@ def verify_otp_and_reset_password(email, otp, new_password):
     cursor = conn.cursor()
     cursor.execute("SELECT otp FROM otp_verification WHERE email = ?", (e_clean,))
     record = cursor.fetchone()
-    
+
     if not record or record[0] != otp.strip():
         conn.close()
         return False, "Invalid or expired OTP code!"
 
-    hashed = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    hashed = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
     cursor.execute("UPDATE users SET password_hash = ? WHERE email = ?", (hashed, e_clean))
     cursor.execute("DELETE FROM otp_verification WHERE email = ?", (e_clean,))
     conn.commit()
     conn.close()
     return True, "Password updated successfully! Please login."
+
 
 def login_user(username, password):
     u_clean = username.strip().lower()
@@ -195,22 +226,23 @@ def login_user(username, password):
     cursor.execute("SELECT password_hash, role, email, full_name FROM users WHERE username = ?", (u_clean,))
     user = cursor.fetchone()
     conn.close()
-    
+
     if not user:
         return False, "Account does not exist! Please register first.", None
-    
-    if bcrypt.checkpw(password.encode('utf-8'), user[0].encode('utf-8')):
+
+    if bcrypt.checkpw(password.encode("utf-8"), user[0].encode("utf-8")):
         payload = {
             "username": u_clean,
             "full_name": user[3],
             "email": user[2],
             "role": user[1],
-            "exp": datetime.datetime.utcnow() + datetime.timedelta(hours=24)
+            "exp": datetime.datetime.utcnow() + datetime.timedelta(hours=24),
         }
         token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
         return True, token, user[3]
-    
+
     return False, "Incorrect password! Check credentials.", None
+
 
 def verify_jwt_token(token):
     if not token:
@@ -223,34 +255,43 @@ def verify_jwt_token(token):
     except jwt.InvalidTokenError:
         return False, "Invalid session token!"
 
-def save_chat_message(username, session_id, role, content):
+
+def save_chat_message(username, session_id, role, content, confidence=None):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO chat_history (username, session_id, role, content) VALUES (?, ?, ?, ?)",
-        (username.lower(), session_id, role, content)
+        "INSERT INTO chat_history (username, session_id, role, content, confidence) VALUES (?, ?, ?, ?, ?)",
+        (username.lower(), session_id, role, content, confidence),
     )
     conn.commit()
     conn.close()
+
 
 def get_user_sessions(username):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute(
         "SELECT session_id, content FROM chat_history WHERE username = ? AND role = 'user' GROUP BY session_id ORDER BY id DESC",
-        (username.lower(),)
+        (username.lower(),),
     )
     rows = cursor.fetchall()
     conn.close()
-    return [{"session_id": r[0], "title": r[1][:22] + "..." if len(r[1]) > 22 else r[1]} for r in rows]
+    return [
+        {"session_id": r[0], "title": r[1][:22] + "..." if len(r[1]) > 22 else r[1]}
+        for r in rows
+    ]
+
 
 def load_user_chat_history(username, session_id):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT role, content FROM chat_history WHERE username = ? AND session_id = ? ORDER BY id ASC",
-        (username.lower(), session_id)
+        "SELECT role, content, confidence FROM chat_history WHERE username = ? AND session_id = ? ORDER BY id ASC",
+        (username.lower(), session_id),
     )
     rows = cursor.fetchall()
     conn.close()
-    return [{"role": row[0], "content": row[1]} for row in rows] 
+    return [
+        {"role": row[0], "content": row[1], "confidence": row[2]}
+        for row in rows
+    ]
