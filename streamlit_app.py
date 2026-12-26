@@ -184,7 +184,6 @@
 #   st.markdown("This chatbot helps you find products on Flipkart. Ask about:")
 #   st.markdown("- Product recommendations")
 #   st.markdown("- Product features")
-#   st.markdown("- Comparisons")
 
 import streamlit as st
 import uuid
@@ -210,9 +209,61 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    .stChatMessage { border-radius: 12px; padding: 12px; margin-bottom: 8px; }
-    .stButton>button { border-radius: 8px; font-weight: 500; transition: all 0.2s ease; }
-    .stButton>button:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3); }
+    /* Modern font & clean chat bubbles */
+    .stChatMessage {
+        border-radius: 16px;
+        padding: 14px 18px;
+        margin-bottom: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.02);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+    }
+
+    /* Sleek buttons with smooth lift */
+    .stButton>button {
+        border-radius: 10px;
+        font-weight: 500;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        transition: all 0.2s ease;
+    }
+    .stButton>button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 16px rgba(59, 130, 246, 0.28);
+        border-color: rgba(59, 130, 246, 0.6);
+    }
+
+    /* Confidence Pill Badges */
+    .conf-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        margin-top: 6px;
+        letter-spacing: 0.02em;
+    }
+    .conf-high {
+        background: rgba(16, 185, 129, 0.15);
+        color: #34d399;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .conf-low {
+        background: rgba(245, 158, 11, 0.15);
+        color: #fbbf24;
+        border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+    .conf-out {
+        background: rgba(239, 68, 68, 0.15);
+        color: #f87171;
+        border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .meta-tag {
+        color: #9ca3af;
+        font-size: 0.75rem;
+        margin-left: 8px;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -246,6 +297,36 @@ def logout():
     st.session_state.pending_prompt = None
     st.session_state.active_session_id = str(uuid.uuid4())[:8]
     st.rerun()
+
+def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
+    """Displays a rich color-coded confidence pill badge (threshold: 81%)."""
+    if conf_value is None:
+        return
+    try:
+        conf_num = float(conf_value)
+        label = f"{conf_num:.1f}%"
+    except (ValueError, TypeError):
+        conf_num = None
+        label = str(conf_value)
+
+    if "Out of Domain" in content:
+        css_class = "conf-out"
+        icon = "🔴"
+        status = "Out of Domain"
+    elif "Low Confidence" in content or (conf_num is not None and conf_num < 81.0):
+        css_class = "conf-low"
+        icon = "🟠"
+        status = "Low Confidence"
+    else:
+        css_class = "conf-high"
+        icon = "🟢"
+        status = "High Confidence"
+
+    extra = f'<span class="meta-tag">{meta_text}</span>' if meta_text else ""
+    st.markdown(
+        f'<div class="conf-badge {css_class}">{icon} {label} · {status}</div>{extra}',
+        unsafe_allow_html=True
+    )
 
 # --- AUTHENTICATION PORTAL ---
 if not st.session_state.authenticated:
@@ -457,6 +538,8 @@ else:
         for msg in history:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
+                if msg["role"] == "assistant":
+                    render_confidence_badge(msg["content"], msg.get("confidence"))
 
         if st.session_state.active_suggestions:
             st.markdown("#### 💡 Suggested Next Questions")
@@ -491,10 +574,7 @@ else:
 
             with st.chat_message("assistant"):
                 st.markdown(reply)
-                st.caption(f"⚡ *Response Time: {elapsed_time}s | Model & Score: {confidence} | AstraDB RAG*")
+                render_confidence_badge(reply, confidence, meta_text=f"⚡ {elapsed_time}s · AstraDB RAG")
 
             st.session_state.active_suggestions = suggestions
             st.rerun()
-            
-            
-            

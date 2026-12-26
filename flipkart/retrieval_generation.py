@@ -377,8 +377,10 @@ from auto_db import verify_jwt_token, save_chat_message, check_rate_limit
 
 load_dotenv()
 
+CONFIDENCE_THRESHOLD = 0.81  # Calibrated for BAAI/bge-base-en-v1.5 (products ~0.845 vs off-topic ~0.77)
+
 session_memory_store = {}
-low_confidence_streak = {}  # Tracks consecutive < 0.60 queries per session_id
+low_confidence_streak = {}  # Tracks consecutive < 0.81 queries per session_id
 
 
 def get_session_history(session_id: str):
@@ -539,8 +541,8 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 confidence_pct = 0.0
                 confidence_score = f"0.0% Match ({active_model_name})"
 
-            # --- Low-Confidence (< 0.60) & 3-Strike Out-of-Domain Fallback ---
-            if avg_score < 0.60:
+            # --- Low-Confidence (< 0.81) & 3-Strike Out-of-Domain Fallback ---
+            if avg_score < CONFIDENCE_THRESHOLD:
                 streak = low_confidence_streak.get(session_id, 0) + 1
                 low_confidence_streak[session_id] = streak
 
@@ -572,7 +574,7 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)
                 return bot_output, suggestions, confidence_score
 
-            # High confidence (>= 0.60): reset consecutive low-confidence streak
+            # High confidence (>= 0.81): reset consecutive low-confidence streak
             low_confidence_streak[session_id] = 0
 
             SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
