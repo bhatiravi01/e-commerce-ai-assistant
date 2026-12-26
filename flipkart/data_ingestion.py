@@ -134,10 +134,9 @@
 #         print(f"\n{res.page_content} [{res.metadata}]")
 
 
-#
 import os
 from dotenv import load_dotenv
-from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_astradb import AstraDBVectorStore
 
 load_dotenv()
