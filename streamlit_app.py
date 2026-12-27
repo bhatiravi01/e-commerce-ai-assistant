@@ -201,8 +201,8 @@ from auto_db import (
 )
 
 st.set_page_config(
-    page_title="Enterprise AI Shopping Assistant",
-    page_icon="🛍️",
+    page_title="Enterprise AI Shopping Platform",
+    page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -227,20 +227,20 @@ if "pending_prompt" not in st.session_state:
 
 
 def inject_theme_css(theme: str):
-    """Injects advanced Obsidian Dark or Clean Light CSS across Streamlit."""
+    """Injects clean Obsidian Dark or Crisp Light CSS with zero top white bar."""
     if theme == "Dark":
         bg = "#09090b"
         sidebar_bg = "#0e0e11"
-        surface = "#141418"
+        surface = "#131317"
         surface_hover = "#1c1c22"
-        border = "rgba(255, 255, 255, 0.08)"
-        border_strong = "rgba(99, 102, 241, 0.45)"
+        border = "rgba(255, 255, 255, 0.10)"
+        border_strong = "rgba(99, 102, 241, 0.55)"
         text_primary = "#f4f4f5"
         text_muted = "#a1a1aa"
         accent = "#6366f1"
-        accent_grad = "linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #ec4899 100%)"
-        input_bg = "#121216"
-        shadow = "0 8px 32px rgba(0, 0, 0, 0.45)"
+        accent_grad = "linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #ec4899 100%)"
+        input_bg = "#0e0e12"
+        shadow = "0 10px 34px rgba(0, 0, 0, 0.50)"
         user_msg_bg = "linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(139, 92, 246, 0.10))"
         bot_msg_bg = "#121216"
     else:
@@ -248,15 +248,15 @@ def inject_theme_css(theme: str):
         sidebar_bg = "#ffffff"
         surface = "#ffffff"
         surface_hover = "#f1f5f9"
-        border = "rgba(15, 23, 42, 0.10)"
-        border_strong = "rgba(79, 70, 229, 0.45)"
+        border = "rgba(15, 23, 42, 0.12)"
+        border_strong = "rgba(79, 70, 229, 0.50)"
         text_primary = "#0f172a"
-        text_muted = "#64748b"
+        text_muted = "#475569"
         accent = "#4f46e5"
-        accent_grad = "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #db2777 100%)"
+        accent_grad = "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%)"
         input_bg = "#ffffff"
-        shadow = "0 6px 24px rgba(15, 23, 42, 0.06)"
-        user_msg_bg = "linear-gradient(135deg, rgba(79, 70, 229, 0.10), rgba(124, 58, 237, 0.06))"
+        shadow = "0 8px 28px rgba(15, 23, 42, 0.07)"
+        user_msg_bg = "linear-gradient(135deg, rgba(79, 70, 229, 0.09), rgba(124, 58, 237, 0.05))"
         bot_msg_bg = "#ffffff"
 
     st.markdown(f"""
@@ -269,16 +269,21 @@ html, body, [class*="css"], .stApp {{
     color: {text_primary} !important;
 }}
 
-/* Hide default Streamlit clutter */
-#MainMenu, footer, header [data-testid="stToolbar"] {{
-    visibility: hidden;
+/* FIX: Remove white top header bar completely */
+header[data-testid="stHeader"] {{
+    background-color: {bg} !important;
+    border-bottom: none !important;
+}}
+#MainMenu, footer, [data-testid="stToolbar"] {{
+    visibility: hidden !important;
+    height: 0px !important;
 }}
 
-/* Main container spacing */
+/* Proper spacing so Dark/Light toggle is NEVER clipped */
 .block-container {{
-    padding-top: 2rem !important;
-    padding-bottom: 5rem !important;
-    max-width: 1120px !important;
+    padding-top: 2.2rem !important;
+    padding-bottom: 4rem !important;
+    max-width: 1160px !important;
 }}
 
 /* Sidebar styling */
@@ -290,12 +295,56 @@ html, body, [class*="css"], .stApp {{
     color: {text_primary};
 }}
 
-/* Hero / Banner Header */
+/* Theme Segmented Toggle Visibility Fix */
+[data-testid="stSegmentedControl"] {{
+    background: {surface} !important;
+    border: 1px solid {border} !important;
+    border-radius: 10px !important;
+    padding: 3px !important;
+}}
+[data-testid="stSegmentedControl"] button {{
+    color: {text_primary} !important;
+    font-weight: 600 !important;
+    font-size: 0.85rem !important;
+    border-radius: 8px !important;
+}}
+[data-testid="stSegmentedControl"] button[aria-pressed="true"] {{
+    background: {accent} !important;
+    color: #ffffff !important;
+}}
+
+/* Clean Tabs with BIGGER readable labels (no stickers) */
+.stTabs [data-baseweb="tab-list"] {{
+    gap: 8px;
+    background: {surface_hover};
+    padding: 6px;
+    border-radius: 12px;
+    border: 1px solid {border};
+    margin-bottom: 18px;
+}}
+.stTabs [data-baseweb="tab"] {{
+    border-radius: 9px !important;
+    color: {text_muted} !important;
+    font-size: 1.02rem !important;
+    font-weight: 700 !important;
+    padding: 10px 20px !important;
+    letter-spacing: -0.01em !important;
+}}
+.stTabs [aria-selected="true"] {{
+    background: {surface} !important;
+    color: {text_primary} !important;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.20) !important;
+}}
+.stTabs [data-baseweb="tab-highlight"] {{
+    display: none !important;
+}}
+
+/* Hero / Info Cards */
 .hero-card {{
     background: {surface};
     border: 1px solid {border};
     border-radius: 20px;
-    padding: 24px 28px;
+    padding: 26px 30px;
     margin-bottom: 20px;
     box-shadow: {shadow};
     position: relative;
@@ -309,37 +358,39 @@ html, body, [class*="css"], .stApp {{
     background: {accent_grad};
 }}
 .hero-title {{
-    font-size: 1.85rem;
+    font-size: 2.05rem;
     font-weight: 800;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
     margin: 0;
+    line-height: 1.18;
     background: {accent_grad};
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
 }}
 .hero-subtitle {{
     color: {text_muted};
-    font-size: 0.94rem;
-    margin-top: 6px;
+    font-size: 0.96rem;
+    margin-top: 10px;
     margin-bottom: 0;
+    line-height: 1.55;
 }}
 .status-row {{
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 14px;
+    margin-top: 16px;
 }}
 .status-pill {{
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 0.74rem;
+    gap: 7px;
+    font-size: 0.76rem;
     font-weight: 600;
-    padding: 4px 10px;
+    padding: 5px 12px;
     border-radius: 999px;
     background: {surface_hover};
     border: 1px solid {border};
-    color: {text_muted};
+    color: {text_primary};
 }}
 .dot-live {{
     width: 7px;
@@ -349,22 +400,39 @@ html, body, [class*="css"], .stApp {{
     box-shadow: 0 0 8px #10b981;
 }}
 
-/* Auth Card */
-.auth-header {{
-    text-align: center;
-    padding: 24px 0 12px 0;
-}}
-.auth-logo {{
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 58px;
-    height: 58px;
+/* Architecture Highlights on Login Page */
+.arch-card {{
+    background: {surface};
+    border: 1px solid {border};
     border-radius: 16px;
-    background: {accent_grad};
-    font-size: 1.7rem;
+    padding: 18px 20px;
+    margin-top: 14px;
+}}
+.arch-title {{
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: {text_muted};
     margin-bottom: 12px;
-    box-shadow: 0 10px 30px rgba(99, 102, 241, 0.35);
+}}
+.arch-item {{
+    padding: 10px 0;
+    border-bottom: 1px solid {border};
+}}
+.arch-item:last-child {{
+    border-bottom: none;
+    padding-bottom: 0;
+}}
+.arch-item-head {{
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: {text_primary};
+}}
+.arch-item-desc {{
+    font-size: 0.82rem;
+    color: {text_muted};
+    margin-top: 2px;
 }}
 
 /* Chat Messages */
@@ -375,7 +443,6 @@ html, body, [class*="css"], .stApp {{
     padding: 16px 20px !important;
     margin-bottom: 12px !important;
     box-shadow: {shadow} !important;
-    transition: border-color 0.2s ease !important;
 }}
 .stChatMessage:has([data-testid="chatAvatarIcon-user"]) {{
     background: {user_msg_bg} !important;
@@ -387,34 +454,40 @@ html, body, [class*="css"], .stApp {{
     background: {surface} !important;
     color: {text_primary} !important;
     border: 1px solid {border} !important;
-    border-radius: 12px !important;
-    font-weight: 500 !important;
-    padding: 0.55rem 0.9rem !important;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    border-radius: 11px !important;
+    font-weight: 600 !important;
+    font-size: 0.92rem !important;
+    padding: 0.6rem 1rem !important;
+    transition: all 0.18s ease !important;
 }}
 .stButton > button:hover, .stDownloadButton > button:hover {{
     background: {surface_hover} !important;
     border-color: {border_strong} !important;
-    transform: translateY(-2px) !important;
-    box-shadow: 0 8px 20px rgba(99, 102, 241, 0.22) !important;
+    transform: translateY(-1px) !important;
 }}
 .stButton > button[kind="primary"] {{
     background: {accent_grad} !important;
     color: #ffffff !important;
     border: none !important;
-    font-weight: 600 !important;
+    font-weight: 700 !important;
 }}
 .stButton > button[kind="primary"]:hover {{
-    opacity: 0.95 !important;
-    box-shadow: 0 10px 26px rgba(99, 102, 241, 0.42) !important;
+    opacity: 0.94 !important;
+    box-shadow: 0 8px 24px rgba(99, 102, 241, 0.40) !important;
 }}
 
-/* Inputs & Text Boxes */
+/* Inputs */
+.stTextInput label {{
+    font-size: 0.88rem !important;
+    font-weight: 600 !important;
+    color: {text_primary} !important;
+}}
 .stTextInput input, .stChatInput textarea {{
     background-color: {input_bg} !important;
     color: {text_primary} !important;
     border: 1px solid {border} !important;
-    border-radius: 12px !important;
+    border-radius: 11px !important;
+    padding: 11px 14px !important;
 }}
 .stTextInput input:focus, .stChatInput textarea:focus {{
     border-color: {accent} !important;
@@ -425,24 +498,6 @@ html, body, [class*="css"], .stApp {{
 [data-testid="stBottom"] {{
     background: {bg} !important;
     border-top: 1px solid {border} !important;
-}}
-
-/* Tabs */
-.stTabs [data-baseweb="tab-list"] {{
-    gap: 8px;
-    background: {surface};
-    padding: 6px;
-    border-radius: 14px;
-    border: 1px solid {border};
-}}
-.stTabs [data-baseweb="tab"] {{
-    border-radius: 10px;
-    color: {text_muted};
-    font-weight: 600;
-}}
-.stTabs [aria-selected="true"] {{
-    background: {surface_hover} !important;
-    color: {text_primary} !important;
 }}
 
 /* Metric Cards */
@@ -464,7 +519,6 @@ html, body, [class*="css"], .stApp {{
     font-size: 0.76rem;
     font-weight: 600;
     margin-top: 10px;
-    letter-spacing: 0.02em;
 }}
 .conf-high {{
     background: rgba(16, 185, 129, 0.14);
@@ -487,7 +541,7 @@ html, body, [class*="css"], .stApp {{
     margin-left: 8px;
 }}
 
-/* Profile Card in Sidebar */
+/* Sidebar Profile Card */
 .profile-card {{
     background: {surface};
     border: 1px solid {border};
@@ -505,7 +559,6 @@ html, body, [class*="css"], .stApp {{
     color: {text_muted};
 }}
 
-/* Divider */
 hr {{
     border-color: {border} !important;
 }}
@@ -565,9 +618,9 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
     )
 
 
-# --- AUTHENTICATION PORTAL ---
+# --- AUTHENTICATION PORTAL (ENTERPRISE SPLIT LAYOUT) ---
 if not st.session_state.authenticated:
-    top_l, top_r = st.columns([6, 1])
+    top_l, top_r = st.columns([5, 1.3])
     with top_r:
         selected_theme = st.segmented_control(
             "Theme",
@@ -579,24 +632,58 @@ if not st.session_state.authenticated:
             st.session_state.theme = selected_theme
             st.rerun()
 
-    st.markdown("""
-<div class="auth-header">
-    <div class="auth-logo">🛍️</div>
+    left_col, gap_col, right_col = st.columns([1.15, 0.12, 1])
+
+    with left_col:
+        st.markdown("""
+<div class="hero-card" style="margin-top: 10px;">
+    <div style="font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; color: #818cf8; text-transform: uppercase; margin-bottom: 10px;">
+        AGChatbot · Production RAG Platform
+    </div>
     <h1 class="hero-title">Enterprise AI Shopping Platform</h1>
-    <p class="hero-subtitle">Next-Gen RAG Product Assistant · AstraDB Vector Search · Groq Inference</p>
+    <p class="hero-subtitle">
+        A production-grade conversational commerce engine combining semantic vector retrieval,
+        adaptive dual-LLM routing, and confidence-gated guardrails.
+    </p>
+    <div class="status-row">
+        <span class="status-pill"><span class="dot-live"></span> AstraDB Vector Store</span>
+        <span class="status-pill">BGE-Base-EN v1.5</span>
+        <span class="status-pill">Dual Groq LLMs</span>
+        <span class="status-pill">JWT + Bcrypt Auth</span>
+    </div>
+</div>
+
+<div class="arch-card">
+    <div class="arch-title">System Architecture</div>
+    <div class="arch-item">
+        <div class="arch-item-head">Adaptive Query Routing</div>
+        <div class="arch-item-desc">Routes simple lookups to GPT-OSS-20B and complex comparisons to GPT-OSS-120B.</div>
+    </div>
+    <div class="arch-item">
+        <div class="arch-item-head">Calibrated Confidence Gate (0.81)</div>
+        <div class="arch-item-desc">Prevents hallucinations using cosine similarity scoring with a 3-strike out-of-domain fallback.</div>
+    </div>
+    <div class="arch-item">
+        <div class="arch-item-head">Direct Flipkart Commerce Links</div>
+        <div class="arch-item-desc">Every recommendation surfaces clickable Flipkart product links and structured comparisons.</div>
+    </div>
+    <div class="arch-item">
+        <div class="arch-item-head">Persistent Telemetry & Audit Logs</div>
+        <div class="arch-item-desc">SQLite session tracking with JWT-protected APIs, rate limiting, and TXT/JSON exports.</div>
+    </div>
 </div>
 """, unsafe_allow_html=True)
 
-    col1, col2, col3 = st.columns([1, 2.2, 1])
-    with col2:
-        tab_login, tab_reg, tab_reset = st.tabs(["🔑 Sign In", "📝 Create Account", "🔐 Reset Password"])
+    with right_col:
+        st.markdown('<div style="height: 10px;"></div>', unsafe_allow_html=True)
+        tab_login, tab_reg, tab_reset = st.tabs(["Sign In", "Create Account", "Reset Password"])
 
         with tab_login:
-            st.subheader("Welcome Back")
+            st.markdown("### Welcome Back")
             username_in = st.text_input("Username", key="login_user", placeholder="Enter your username")
             password_in = st.text_input("Password", type="password", key="login_pass", placeholder="Enter your password")
 
-            if st.button("Sign In →", type="primary", use_container_width=True):
+            if st.button("Sign In", type="primary", use_container_width=True):
                 if username_in.strip() and password_in.strip():
                     success, res, full_name = login_user(username_in, password_in)
                     if success:
@@ -613,13 +700,13 @@ if not st.session_state.authenticated:
                     st.warning("Please enter both Username and Password.")
 
         with tab_reg:
-            st.subheader("Create Your Account")
+            st.markdown("### Create Your Account")
             new_fname = st.text_input("Full Name", key="reg_fname", placeholder="e.g., Ravindra Bhati")
             new_user = st.text_input("Choose Username", key="reg_user", placeholder="Unique username")
             new_email = st.text_input("Email Address", key="reg_email", placeholder="you@example.com")
             new_pass = st.text_input("Password", type="password", key="reg_pass", placeholder="Create a strong password")
 
-            if st.button("Create Account →", type="primary", use_container_width=True):
+            if st.button("Create Account", type="primary", use_container_width=True):
                 if new_fname.strip() and new_user.strip() and new_email.strip() and new_pass.strip():
                     success, msg = register_user(new_user, new_fname, new_email, new_pass)
                     if success:
@@ -630,7 +717,7 @@ if not st.session_state.authenticated:
                     st.warning("Please fill in all required fields.")
 
         with tab_reset:
-            st.subheader("Reset Password via OTP")
+            st.markdown("### Reset Password via OTP")
             reset_email = st.text_input("Registered Email", key="rst_email", placeholder="you@example.com")
 
             if st.button("Send Verification OTP", use_container_width=True):
@@ -661,22 +748,20 @@ if not st.session_state.authenticated:
 else:
     with st.sidebar:
         st.markdown("""
-<div style="padding: 4px 0 8px 0;">
-    <div style="font-size: 1.25rem; font-weight: 800;">🛍️ AGChatbot Pro</div>
+<div style="padding: 4px 0 10px 0;">
+    <div style="font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em;">AGChatbot Pro</div>
     <div style="font-size: 0.76rem; color: #a1a1aa;">Enterprise RAG Assistant</div>
 </div>
 """, unsafe_allow_html=True)
 
-        # Theme Switcher (Dark Obsidian / Clean Light)
         st.caption("APPEARANCE")
-        chosen_theme = st.radio(
+        chosen_theme = st.segmented_control(
             "Theme Mode",
             options=["Dark", "Light"],
-            index=0 if st.session_state.theme == "Dark" else 1,
-            horizontal=True,
+            default=st.session_state.theme,
             label_visibility="collapsed"
         )
-        if chosen_theme != st.session_state.theme:
+        if chosen_theme and chosen_theme != st.session_state.theme:
             st.session_state.theme = chosen_theme
             st.rerun()
 
@@ -684,12 +769,12 @@ else:
 
         is_admin = st.session_state.username in ["admin", "ravindrabhati", "ravindrabhati1007"]
         if is_admin:
-            view_mode = st.radio("Workspace", ["💬 Shopping Chat", "📊 System Telemetry (Admin)"])
+            view_mode = st.radio("Workspace", ["Shopping Chat", "System Telemetry (Admin)"])
         else:
-            view_mode = "💬 Shopping Chat"
+            view_mode = "Shopping Chat"
 
-        if view_mode == "💬 Shopping Chat":
-            if st.button("➕ New Chat", use_container_width=True, type="primary"):
+        if view_mode == "Shopping Chat":
+            if st.button("+ New Chat", use_container_width=True, type="primary"):
                 st.session_state.active_session_id = f"session_{str(uuid.uuid4())[:6]}"
                 st.session_state.active_suggestions = []
                 st.rerun()
@@ -704,7 +789,7 @@ else:
                     raw_title = s["title"].replace("Hi", "").replace("hi", "").strip()
                     display_title = raw_title if len(raw_title) > 3 else "Product Inquiry"
                     short_title = f"{display_title[:20]}..." if len(display_title) > 20 else display_title
-                    prefix = "⚡ " if s_id == st.session_state.active_session_id else "💬 "
+                    prefix = "● " if s_id == st.session_state.active_session_id else ""
                     if st.button(f"{prefix}{short_title}", key=s_id, use_container_width=True):
                         st.session_state.active_session_id = s_id
                         st.session_state.active_suggestions = []
@@ -713,20 +798,20 @@ else:
         st.markdown("---")
         st.markdown(f"""
 <div class="profile-card">
-    <div class="profile-name">👤 {st.session_state.full_name}</div>
+    <div class="profile-name">{st.session_state.full_name}</div>
     <div class="profile-user">@{st.session_state.username}</div>
 </div>
 """, unsafe_allow_html=True)
 
         history = load_user_chat_history(st.session_state.username, st.session_state.active_session_id)
-        if history and view_mode == "💬 Shopping Chat":
-            with st.expander("📥 Export Audit Logs"):
+        if history and view_mode == "Shopping Chat":
+            with st.expander("Export Audit Logs"):
                 export_text = f"--- CHAT TRANSCRIPT: {st.session_state.active_session_id} ---\n\n"
                 for m in history:
                     export_text += f"[{m['role'].upper()}]: {m['content']}\n\n"
 
                 st.download_button(
-                    label="📄 Transcript (TXT)",
+                    label="Transcript (TXT)",
                     data=export_text,
                     file_name=f"{st.session_state.active_session_id}_transcript.txt",
                     mime="text/plain",
@@ -740,18 +825,18 @@ else:
                 }, indent=2)
 
                 st.download_button(
-                    label="📊 Audit Log (JSON)",
+                    label="Audit Log (JSON)",
                     data=json_export,
                     file_name=f"{st.session_state.active_session_id}_audit.json",
                     mime="application/json",
                     use_container_width=True
                 )
 
-        if st.button("🚪 Log Out", use_container_width=True):
+        if st.button("Log Out", use_container_width=True):
             logout()
 
     # --- ADMIN TELEMETRY VIEW ---
-    if view_mode == "📊 System Telemetry (Admin)":
+    if view_mode == "System Telemetry (Admin)":
         st.markdown("""
 <div class="hero-card">
     <h1 class="hero-title">System Telemetry & Analytics</h1>
@@ -783,9 +868,9 @@ else:
     <p class="hero-subtitle">Ask about smartphones, laptops, earbuds, specs, comparisons, or budget picks.</p>
     <div class="status-row">
         <span class="status-pill"><span class="dot-live"></span> AstraDB Vector RAG</span>
-        <span class="status-pill">🧠 BGE-Base-EN v1.5</span>
-        <span class="status-pill">🛡️ Guardrail Cutoff: 81%</span>
-        <span class="status-pill">⚡ Groq GPT-OSS</span>
+        <span class="status-pill">BGE-Base-EN v1.5</span>
+        <span class="status-pill">Guardrail Cutoff: 81%</span>
+        <span class="status-pill">Groq GPT-OSS</span>
     </div>
 </div>
 """, unsafe_allow_html=True)
@@ -793,20 +878,20 @@ else:
         history = load_user_chat_history(st.session_state.username, st.session_state.active_session_id)
 
         if not history:
-            st.markdown(f"#### 👋 Welcome, {st.session_state.full_name}!")
+            st.markdown(f"#### Welcome, {st.session_state.full_name}")
             st.caption("Pick a quick starter below or type your custom question:")
 
             q1, q2, q3, q4 = st.columns(4)
-            if q1.button("📱 5G Smartphones\nUnder ₹20,000", use_container_width=True):
+            if q1.button("5G Smartphones\nUnder ₹20,000", use_container_width=True):
                 st.session_state.pending_prompt = "Show top rated 5G smartphones under ₹20,000 with good battery life"
                 st.rerun()
-            if q2.button("💻 Student Laptops\nUnder ₹50,000", use_container_width=True):
+            if q2.button("Student Laptops\nUnder ₹50,000", use_container_width=True):
                 st.session_state.pending_prompt = "Recommend lightweight laptops for students with 16GB RAM"
                 st.rerun()
-            if q3.button("🎧 Wireless Earbuds\nWith ANC", use_container_width=True):
+            if q3.button("Wireless Earbuds\nWith ANC", use_container_width=True):
                 st.session_state.pending_prompt = "Show best wireless earbuds with Noise Cancellation under ₹3,000"
                 st.rerun()
-            if q4.button("✏️ Stationeries\n& Notebooks", use_container_width=True):
+            if q4.button("Stationeries\n& Notebooks", use_container_width=True):
                 st.session_state.pending_prompt = "Show top rated notebooks and pens for university note-taking"
                 st.rerun()
 
@@ -819,7 +904,7 @@ else:
                     render_confidence_badge(msg["content"], msg.get("confidence"))
 
         if st.session_state.active_suggestions:
-            st.markdown("##### 💡 Suggested Follow-ups")
+            st.markdown("##### Suggested Follow-ups")
             cols = st.columns(len(st.session_state.active_suggestions))
             for idx, sug in enumerate(st.session_state.active_suggestions):
                 clean_sug_text = sug.replace("💡 ", "")
@@ -851,7 +936,7 @@ else:
 
             with st.chat_message("assistant"):
                 st.markdown(reply)
-                render_confidence_badge(reply, confidence, meta_text=f"⚡ {elapsed_time}s · AstraDB RAG")
+                render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s · AstraDB RAG")
 
             st.session_state.active_suggestions = suggestions
             st.rerun()
