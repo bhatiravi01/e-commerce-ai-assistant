@@ -365,7 +365,6 @@
 import os
 import re
 import json
-from urllib.parse import quote_plus
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
@@ -374,21 +373,14 @@ from langchain_core.runnables.history import RunnableWithMessageHistory
 from langchain_community.chat_message_histories import ChatMessageHistory
 
 from flipkart.data_ingestion import get_vector_store
-from auto_db import (
-    verify_jwt_token,
-    save_chat_message,
-    check_rate_limit,
-    add_to_cart,
-    calculate_cart_bill,
-    clear_cart,
-)
+from auto_db import verify_jwt_token, save_chat_message, check_rate_limit
 
 load_dotenv()
 
-CONFIDENCE_THRESHOLD = 0.76  # Blocks off-topic (~73%), allows shopping queries (~77%+)
+CONFIDENCE_THRESHOLD = 0.81  # Calibrated for BAAI/bge-base-en-v1.5 (products ~0.845 vs off-topic ~0.77)
 
 session_memory_store = {}
-low_confidence_streak = {}  # Tracks consecutive off-topic / < 0.76 queries per session_id
+low_confidence_streak = {}  # Tracks consecutive off-topic / < 0.81 queries per session_id
 
 
 def get_session_history(session_id: str):
@@ -425,82 +417,76 @@ def apply_security_guardrails(user_input: str) -> dict:
     return {"clean_input": text, "is_threat": False, "message": "Success"}
 
 
-def route_intent(llm, user_query: str) -> dict:
-    """Fast LLM Intent Router: accurately separates shopping, cart actions, greetings, and off-topic."""
+def route_intent(llm, user_query: str) -> str:
+    """Fast LLM Intent Router: GREETING | SHOPPING_QUERY | OFF_TOPIC."""
     try:
         prompt = f"""Classify the user message for an e-commerce shopping assistant.
 Message: "{user_query}"
 
-Return ONLY valid JSON with these keys:
-- "intent": one of ["GREETING", "ADD_TO_CART", "VIEW_CART", "CLEAR_CART", "SHOPPING_QUERY", "OFF_TOPIC"]
-- "product_name": string (if ADD_TO_CART, extract product name; else "")
-- "estimated_price": number (if ADD_TO_CART and price is mentioned or known in INR, else 1499)
-- "quantity": integer (default 1)
+Return ONLY one word from: GREETING, SHOPPING_QUERY, OFF_TOPIC
 
 Rules:
-- Coding requests (python, binary search), weather, recipes, math, sports trivia -> "OFF_TOPIC".
-- Asking to buy/compare/recommend phones, laptops, earbuds, stationery, shoes -> "SHOPPING_QUERY".
-- Saying "add X to cart" -> "ADD_TO_CART".
-- Saying "show cart", "bill", "checkout", "total" -> "VIEW_CART".
-- Saying "clear cart", "empty cart" -> "CLEAR_CART".
-- Short greetings like "hi", "hello", "hey" -> "GREETING"."""
+- Coding (python, binary search), weather, recipes, math, sports trivia -> OFF_TOPIC
+- Buying, comparing, reviewing, or asking about products (phones, laptops, earbuds, shoes, stationery) -> SHOPPING_QUERY
+- Simple hellos like "hi", "hello", "hey" -> GREETING"""
         res = llm.invoke(prompt)
-        match = re.search(r'\{.*\}', res.content.strip(), re.DOTALL)
-        if match:
-            return json.loads(match.group(0))
+        label = res.content.strip().upper()
+        for valid in ("GREETING", "OFF_TOPIC", "SHOPPING_QUERY"):
+            if valid in label:
+                return valid
     except Exception:
         pass
-    return {"intent": "SHOPPING_QUERY", "product_name": "", "estimated_price": 0, "quantity": 1}
+    return "SHOPPING_QUERY"
 
 
-def format_bill_markdown(bill: dict) -> str:
-    if not bill["items"]:
-        return "🛒 **Your cart is currently empty.** Ask for a product and say *\"Add <product> to cart\"*!"
-    rows = "\n".join(
-        f"| {i['product_name']} | ₹{i['unit_price']:,.0f} | {i['quantity']} | ₹{i['unit_price']*i['quantity']:,.0f} |"
-        for i in bill["items"]
-    )
-    return (
-        "### 🧾 Your AGChatbot Bill\n\n"
-        "| Product | Unit Price | Qty | Total |\n"
-        "| :--- | ---: | :---: | ---: |\n"
-        f"{rows}\n\n"
-        f"- **Subtotal:** ₹{bill['subtotal']:,.2f}\n"
-        f"- **GST (18%):** ₹{bill['gst']:,.2f}\n"
-        f"- **Grand Total:** **₹{bill['grand_total']:,.2f}**\n\n"
-        "*You can manage or clear items anytime from the sidebar Cart panel.*"
-    )
-
-
-def build_clean_flipkart_links(docs: list, max_items: int = 3) -> str:
-    """Zero-404 deterministic Flipkart search links (no fake URLs or broken images)."""
+def is_catalog_match(user_query: str, docs: list) -> bool:
+    """Checks keyword overlap between query and AstraDB docs to prevent category mismatch."""
     if not docs:
-        return ""
-    seen, links = set(), []
-    for d in docs:
-        meta = getattr(d, "metadata", {}) or {}
-        content = sanitize_text(getattr(d, "page_content", ""))
-        raw_title = meta.get("product_name") or meta.get("title") or content.split(".")[0][:60]
-        title = sanitize_text(str(raw_title)).strip(" :-")
-        if not title or title.lower() in seen:
-            continue
-        seen.add(title.lower())
-        url = f"https://www.flipkart.com/search?q={quote_plus(title)}"
-        links.append(f"- **{title}** — [Search on Flipkart ↗]({url})")
-        if len(links) >= max_items:
-            break
-    return ("\n\n---\n**Quick Search Links**\n" + "\n".join(links)) if links else ""
+        return False
+    stop_words = {
+        "show", "best", "top", "good", "under", "with", "for", "and", "the", "are",
+        "recommend", "compare", "list", "give", "want", "buy", "price", "rated", "in"
+    }
+    query_words = {
+        w for w in re.findall(r'[a-z0-9]+', user_query.lower())
+        if len(w) > 2 and w not in stop_words
+    }
+    if not query_words:
+        return True
+    combined_docs = " ".join(sanitize_text(d.page_content).lower() for d in docs)
+    return sum(1 for w in query_words if w in combined_docs) >= 1
+
+
+def extract_recommended_products(llm, assistant_reply: str) -> list[str]:
+    """Extracts up to 5 exact product names from the assistant response for image + Flipkart URL lookup."""
+    try:
+        prompt = f"""Extract up to 5 exact product names recommended in this shopping answer.
+Answer:
+\"\"\"{assistant_reply[:1800]}\"\"\"
+
+Return ONLY a valid JSON array of product name strings (no numbers, no descriptions).
+Example: ["Samsung Galaxy M35 5G", "Realme P1 5G", "iQOO Z9x 5G"]"""
+        res = llm.invoke(prompt)
+        match = re.search(r'\[.*\]', res.content.strip(), re.DOTALL)
+        if match:
+            items = json.loads(match.group(0))
+            if isinstance(items, list):
+                cleaned = [str(x).strip(" *-#0123456789.") for x in items if str(x).strip()]
+                return cleaned[:5]
+    except Exception:
+        pass
+    return []
 
 
 def generate_llm_dynamic_suggestions(llm, user_query: str, product_context: str) -> list:
-    """Uses active Groq LLM to dynamically generate 3 context-aware follow-ups."""
+    """Uses active Groq LLM to dynamically generate 3 context-aware follow-ups for ANY item."""
     try:
         prompt_text = f"""Based on the user query: "{user_query}" and retrieved product context:
 "{product_context[:600]}"
 
-Generate exactly 3 short, relevant follow-up shopping questions/prompts that the user might want to ask next about these products (e.g., brand comparison, specifications, durability, prices, or budget alternatives).
+Generate exactly 3 short, relevant follow-up questions/prompts that the user might want to ask next about these specific products (e.g., brand comparison, specifications, durability, prices, or budget alternatives).
 Return ONLY a valid JSON array of 3 strings. Example format:
-["💡 Compare prices with top alternative brands", "💡 Check battery life and performance", "💡 Show budget-friendly options"]"""
+["💡 Compare prices with top alternative brands", "💡 Check material quality and specs", "💡 Show budget-friendly options"]"""
 
         res = llm.invoke(prompt_text)
         content = res.content.strip()
@@ -514,8 +500,8 @@ Return ONLY a valid JSON array of 3 strings. Example format:
         print(f"Dynamic Suggestion Engine Warning: {e}")
 
     return [
-        "💡 Show my cart and total bill",
         "💡 Compare with alternative brands",
+        "💡 Check customer review ratings & durability",
         "💡 Show budget-friendly options"
     ]
 
@@ -537,93 +523,25 @@ class ECommerceRAGEngine:
         )
 
     def generate_response(self, user_query: str, session_id: str, jwt_token: str):
+        """Returns: (bot_output, suggestions, confidence_score, product_names)"""
         is_valid, token_data = verify_jwt_token(jwt_token)
         if not is_valid:
-            return f"❌ 401 Unauthorized Access: {token_data}", [], "N/A"
+            return f"❌ 401 Unauthorized Access: {token_data}", [], "N/A", []
 
         username = token_data["username"]
         user_display_name = token_data.get("full_name", username)
 
         allowed, limit_msg = check_rate_limit(username)
         if not allowed:
-            return limit_msg, [], "Rate-Limited"
+            return limit_msg, [], "Rate-Limited", []
 
         guard = apply_security_guardrails(user_query)
         if guard["is_threat"]:
-            return guard["message"], [], "0%"
+            return guard["message"], [], "0%", []
 
         clean_text = guard["clean_input"]
         low_query = clean_text.lower()
 
-        # --- STAGE 1: Fast LLM Intent Routing ---
-        routed = route_intent(self.fast_llm, clean_text)
-        intent = routed.get("intent", "SHOPPING_QUERY")
-
-        if intent == "ADD_TO_CART":
-            prod = routed.get("product_name") or "Selected Product"
-            price = float(routed.get("estimated_price") or 1499)
-            qty = int(routed.get("quantity") or 1)
-            add_to_cart(username, prod, price, qty)
-            bill = calculate_cart_bill(username)
-            bot_output = (
-                f"✅ **Added to Cart:** {qty} × **{prod}** (est. ₹{price:,.0f} each)\n\n"
-                f"Your cart now has **{bill['total_qty']} item(s)** — Grand Total (incl. 18% GST): **₹{bill['grand_total']:,.2f}**."
-            )
-            save_chat_message(username, session_id, "user", user_query)
-            save_chat_message(username, session_id, "assistant", bot_output, confidence=100.0)
-            return bot_output, ["💡 Show my cart and total bill", "💡 Clear cart", "💡 Recommend matching accessories"], "100.0% · Cart Action"
-
-        if intent == "VIEW_CART":
-            bill = calculate_cart_bill(username)
-            bot_output = format_bill_markdown(bill)
-            save_chat_message(username, session_id, "user", user_query)
-            save_chat_message(username, session_id, "assistant", bot_output, confidence=100.0)
-            return bot_output, ["💡 Clear cart", "💡 Show earbuds under ₹2,000", "💡 Show 5G phones under ₹20,000"], "100.0% · Cart Bill"
-
-        if intent == "CLEAR_CART":
-            clear_cart(username)
-            bot_output = "🗑️ **Your cart has been cleared.** Ready to start a fresh shopping list!"
-            save_chat_message(username, session_id, "user", user_query)
-            save_chat_message(username, session_id, "assistant", bot_output, confidence=100.0)
-            return bot_output, ["💡 Show top wireless earbuds", "💡 Show 5G phones under ₹20,000", "💡 Show laptops for students"], "100.0% · Cart Cleared"
-
-        if intent == "OFF_TOPIC":
-            streak = low_confidence_streak.get(session_id, 0) + 1
-            low_confidence_streak[session_id] = streak
-            if streak > 3:
-                bot_output = (
-                    f"🚫 **Out of Domain ({streak} consecutive off-topic queries):** "
-                    "I'm strictly a shopping & e-commerce assistant.\n\n"
-                    "Try asking about **smartphones, laptops, earbuds, or your shopping cart**."
-                )
-            else:
-                bot_output = (
-                    f"🤔 **Low Confidence (Off-Topic — Attempt {streak}/3):** "
-                    "I can only help with **product searches, comparisons, reviews, cart items, and billing**."
-                )
-            save_chat_message(username, session_id, "user", user_query)
-            save_chat_message(username, session_id, "assistant", bot_output, confidence=20.0)
-            return bot_output, [
-                "💡 Show top-rated smartphones under ₹20,000",
-                "💡 Compare wireless earbuds with ANC",
-                "💡 Show my cart and total bill"
-            ], "20.0% · Off-Topic"
-
-        if intent == "GREETING":
-            low_confidence_streak[session_id] = 0
-            bot_output = (
-                f"Hi **{user_display_name}**! 👋 Welcome to **AGChatbot**. "
-                "Ask me to compare products, recommend items under a budget, add items to your cart, or generate your total bill."
-            )
-            save_chat_message(username, session_id, "user", user_query)
-            save_chat_message(username, session_id, "assistant", bot_output, confidence=100.0)
-            return bot_output, [
-                "💡 Show earbuds under ₹2,000",
-                "💡 Show 5G phones under ₹20,000",
-                "💡 Show my cart and total bill"
-            ], "100.0% · Greeting"
-
-        # --- STAGE 2: Hybrid RAG Retrieval ---
         is_complex_query = (
             len(clean_text.split()) > 10
             or "compare" in low_query
@@ -633,79 +551,147 @@ class ECommerceRAGEngine:
         selected_llm = self.deep_llm if is_complex_query else self.fast_llm
         active_model_name = "GPT-OSS-120B" if is_complex_query else "GPT-OSS-20B"
 
-        docs_and_scores = self.vstore.similarity_search_with_score(clean_text, k=5)
-        docs = [doc for doc, score in docs_and_scores]
+        # --- Fast LLM Intent Routing ---
+        intent = route_intent(self.fast_llm, clean_text)
 
-        if docs_and_scores:
-            avg_score = sum(float(score) for _, score in docs_and_scores) / len(docs_and_scores)
-            confidence_pct = round(max(0.0, min(100.0, avg_score * 100)), 1)
-            confidence_score = f"{confidence_pct}% Match ({active_model_name})"
+        greeting_words = ["hi", "hello", "hey", "how are you", "my name is", "who are you"]
+        is_general_greeting = (
+            intent == "GREETING"
+            or (any(low_query == g or low_query.startswith(g + " ") for g in greeting_words) and len(clean_text.split()) < 4)
+        )
+
+        product_names = []
+
+        if intent == "OFF_TOPIC":
+            streak = low_confidence_streak.get(session_id, 0) + 1
+            low_confidence_streak[session_id] = streak
+
+            if streak > 3:
+                bot_output = (
+                    f"🚫 **Out of Domain ({streak} consecutive off-topic queries):** "
+                    "This topic appears to be outside our e-commerce domain.\n\n"
+                    "Try asking about **smartphones, laptops, audio gear, home essentials, fashion, or stationery**."
+                )
+                suggestions = [
+                    "💡 Show top-rated smartphones under ₹20,000",
+                    "💡 Compare wireless earbuds by battery life",
+                    "💡 Recommend bestselling laptops for students"
+                ]
+            else:
+                bot_output = (
+                    f"🤔 **Low Confidence (Off-Topic — Attempt {streak}/3):** "
+                    "I can only help with **product searches, comparisons, reviews, and buying recommendations**."
+                )
+                suggestions = [
+                    "💡 Specify product type (e.g., phone, laptop, shoes)",
+                    "💡 Add a budget range (e.g., under ₹15,000)",
+                    "💡 Mention a brand or must-have feature"
+                ]
+
+            save_chat_message(username, session_id, "user", user_query)
+            save_chat_message(username, session_id, "assistant", bot_output, confidence=20.0)
+            return bot_output, suggestions, "20.0% · Off-Topic", []
+
+        if is_general_greeting:
+            low_confidence_streak[session_id] = 0
+            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant. 
+YOUR NAME IS NOT {user_display_name}. {user_display_name} IS THE USER/CUSTOMER.
+Always greet the customer as "Hi {user_display_name}!" 
+Be warm and ask how you can help them find smartphones, stationeries, notebooks, laptops, clothing, or any product specs today."""
+
+            prompt = ChatPromptTemplate.from_messages([
+                ("system", SYSTEM_PROMPT),
+                MessagesPlaceholder(variable_name="chat_history"),
+                ("human", "{input}")
+            ])
+
+            chain = prompt | self.fast_llm
+            chain_with_history = RunnableWithMessageHistory(
+                chain,
+                get_session_history,
+                input_messages_key="input",
+                history_messages_key="chat_history"
+            )
+
+            response = chain_with_history.invoke(
+                {"input": clean_text},
+                config={"configurable": {"session_id": session_id}}
+            )
+            bot_output = response.content
+            suggestions = [
+                "💡 Show trending deals today",
+                "💡 Recommend stationeries & office supplies",
+                "💡 Show best value budget products"
+            ]
+            confidence_pct = 100.0
+            confidence_score = f"100% Match ({active_model_name})"
         else:
-            avg_score = 0.0
-            confidence_pct = 0.0
-            confidence_score = f"0.0% Match ({active_model_name})"
+            docs_and_scores = self.vstore.similarity_search_with_score(clean_text, k=5)
+            docs = [doc for doc, score in docs_and_scores]
 
-        # Reset low-confidence streak on valid shopping query
-        low_confidence_streak[session_id] = 0
+            if docs_and_scores:
+                avg_score = sum(float(score) for _, score in docs_and_scores) / len(docs_and_scores)
+                confidence_pct = round(max(0.0, min(100.0, avg_score * 100)), 1)
+            else:
+                avg_score = 0.0
+                confidence_pct = 0.0
 
-        SYSTEM_PROMPT = f"""You are AGChatbot, a smart shopping assistant serving "{user_display_name}".
+            low_confidence_streak[session_id] = 0
+            catalog_hit = is_catalog_match(clean_text, docs)
+            badge_mode = "Catalog-Verified" if catalog_hit else "General Picks"
+            confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
 
-Rules:
-1. NEVER write code, recipes, weather, or non-shopping answers.
-2. NEVER claim your name is {user_display_name}. Greet naturally if needed ("Hi {user_display_name}!").
-3. NEVER say "in the provided context" or refuse a valid shopping query.
-4. NEVER generate fake image links or external URLs.
-5. HYBRID RAG:
-   - If CONTEXT matches the requested category, use exact specs/reviews from CONTEXT.
-   - If CONTEXT does not match (e.g., user asked for smartphones but context has earbuds), recommend top real options from general e-commerce knowledge and add: *Note: General top picks — live catalog reviews for this category aren't loaded yet.*
-6. FORMATTING:
-   - Crisp 1-line summary.
-   - Numbered bold headings (**1. Product Name**) with **Key Highlights**, **Approx. Price**, and **Best For**.
-   - Add a neat Markdown comparison table (no `<br>` or raw HTML tags).
-   - End with **Quick Verdict** + remind them they can say *"Add <product name> to cart"*.
+            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
+Guidelines:
+1. NEVER claim your name is {user_display_name}. Greet them naturally if needed ("Hi {user_display_name}!").
+2. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for.
+3. HYBRID RAG MODE: {badge_mode}
+   - If "Catalog-Verified", use exact specs & customer review highlights from the CONTEXT below.
+   - If "General Picks", recommend top real products from general e-commerce knowledge and add: *Note: General top picks — live catalog reviews for this category aren't loaded yet.*
+4. NEVER generate fake image links or external URLs (the app attaches real product photos and Flipkart links automatically).
+5. FORMATTING RULE: Output neat Markdown bullet points for features under each product, OR a clean table without broken lines or html tags (<br>). Ensure user review highlights stay inside single table cells.
 
 CONTEXT:
 {{context}}"""
 
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", SYSTEM_PROMPT),
-            MessagesPlaceholder(variable_name="chat_history"),
-            ("human", "{input}")
-        ])
+            prompt = ChatPromptTemplate.from_messages([
+                ("system", SYSTEM_PROMPT),
+                MessagesPlaceholder(variable_name="chat_history"),
+                ("human", "{input}")
+            ])
 
-        context_str = ""
+            context_str = ""
 
-        def format_context(inputs):
-            nonlocal context_str
-            cleaned_docs = []
-            for d in docs:
-                clean_content = sanitize_text(d.page_content)
-                cleaned_docs.append(f"Product Spec: {clean_content}")
+            def format_context(inputs):
+                nonlocal context_str
+                if docs and catalog_hit:
+                    cleaned_docs = [f"Product Spec: {sanitize_text(d.page_content)}" for d in docs]
+                    context_str = "\n\n".join(cleaned_docs)
+                else:
+                    context_str = "NO_CONTEXT_AVAILABLE"
+                return {
+                    "context": context_str,
+                    "input": inputs["input"],
+                    "chat_history": inputs.get("chat_history", [])
+                }
 
-            context_str = "\n\n".join(cleaned_docs) if cleaned_docs else "NO_CONTEXT_AVAILABLE"
-            return {
-                "context": context_str,
-                "input": inputs["input"],
-                "chat_history": inputs.get("chat_history", [])
-            }
+            chain = RunnableLambda(format_context) | prompt | selected_llm
+            chain_with_history = RunnableWithMessageHistory(
+                chain,
+                get_session_history,
+                input_messages_key="input",
+                history_messages_key="chat_history"
+            )
 
-        chain = RunnableLambda(format_context) | prompt | selected_llm
-        chain_with_history = RunnableWithMessageHistory(
-            chain,
-            get_session_history,
-            input_messages_key="input",
-            history_messages_key="chat_history"
-        )
-
-        response = chain_with_history.invoke(
-            {"input": clean_text},
-            config={"configurable": {"session_id": session_id}}
-        )
-        bot_output = sanitize_text(response.content)
-        bot_output += build_clean_flipkart_links(docs, max_items=3)
-        suggestions = generate_llm_dynamic_suggestions(selected_llm, clean_text, context_str)
+            response = chain_with_history.invoke(
+                {"input": clean_text},
+                config={"configurable": {"session_id": session_id}}
+            )
+            bot_output = sanitize_text(response.content)
+            product_names = extract_recommended_products(self.fast_llm, bot_output)
+            suggestions = generate_llm_dynamic_suggestions(selected_llm, clean_text, context_str)
 
         save_chat_message(username, session_id, "user", user_query)
         save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)
 
-        return bot_output, suggestions, confidence_score
+        return bot_output, suggestions, confidence_score, product_names

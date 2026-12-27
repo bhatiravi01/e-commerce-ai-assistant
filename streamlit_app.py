@@ -190,18 +190,17 @@ import uuid
 import time
 import json
 import sqlite3
+from urllib.parse import quote_plus
+from ddgs import DDGS
+
 from flipkart.retrieval_generation import ECommerceRAGEngine
 from auto_db import (
+    register_user,
     login_user,
-    send_signup_otp,
-    verify_signup_otp_and_register,
     send_password_reset_otp,
     verify_otp_and_reset_password,
     load_user_chat_history,
-    get_user_sessions,
-    calculate_cart_bill,
-    remove_cart_item,
-    clear_cart,
+    get_user_sessions
 )
 
 st.set_page_config(
@@ -228,6 +227,55 @@ if "active_suggestions" not in st.session_state:
     st.session_state.active_suggestions = []
 if "pending_prompt" not in st.session_state:
     st.session_state.pending_prompt = None
+if "last_products" not in st.session_state:
+    st.session_state.last_products = []
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_product_media(product_name: str) -> dict:
+    """Fetches up to 3 real product photos and a direct Flipkart URL (safe search fallback)."""
+    images = []
+    flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
+    try:
+        with DDGS() as ddgs:
+            img_results = list(ddgs.images(f"{product_name} flipkart", max_results=5))
+            for r in img_results:
+                url = r.get("image") or r.get("thumbnail")
+                if url and url.startswith("http"):
+                    images.append(url)
+                if len(images) >= 3:
+                    break
+
+            text_results = list(ddgs.text(f"{product_name} site:flipkart.com", max_results=2))
+            for t in text_results:
+                href = t.get("href", "")
+                if "flipkart.com" in href:
+                    flipkart_url = href
+                    break
+    except Exception:
+        pass
+    return {"images": images, "flipkart_url": flipkart_url}
+
+
+def render_product_gallery(product_names: list[str]):
+    if not product_names:
+        return
+    st.markdown("##### 📸 Real Product Photos & Flipkart Links")
+    for idx, pname in enumerate(product_names, start=1):
+        media = fetch_product_media(pname)
+        with st.container(border=True):
+            h_col, l_col = st.columns([3, 1])
+            h_col.markdown(f"**{idx}. {pname}**")
+            l_col.link_button("View on Flipkart ↗", media["flipkart_url"], use_container_width=True)
+            if media["images"]:
+                cols = st.columns(len(media["images"]))
+                for c, img_url in zip(cols, media["images"]):
+                    try:
+                        c.image(img_url, use_container_width=True)
+                    except Exception:
+                        pass
+            else:
+                st.caption("Preview images unavailable right now — use the Flipkart link above.")
 
 
 # --- PERMANENT CLEAN SHOPMAX-STYLE LIGHT THEME ---
@@ -242,21 +290,12 @@ html, body, [class*="css"], .stApp {
 }
 
 header[data-testid="stHeader"] {
-    background-color: transparent !important;
+    background-color: #F7F5FC !important;
     border-bottom: none !important;
 }
-#MainMenu, footer {
+#MainMenu, footer, [data-testid="stToolbar"] {
     visibility: hidden !important;
-}
-[data-testid="stExpandSidebarButton"],
-[data-testid="collapsedControl"] {
-    visibility: visible !important;
-    display: flex !important;
-    background: #FFFFFF !important;
-    border: 1.5px solid #E5E0F5 !important;
-    border-radius: 10px !important;
-    color: #6D28D9 !important;
-    box-shadow: 0 4px 12px rgba(109, 40, 217, 0.14) !important;
+    height: 0px !important;
 }
 
 .block-container {
@@ -476,6 +515,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     margin-top: 10px;
 }
 .conf-high { background: rgba(16, 185, 129, 0.12); color: #059669; border: 1px solid rgba(16, 185, 129, 0.35); }
+.conf-gen  { background: rgba(245, 158, 11, 0.14); color: #B45309; border: 1px solid rgba(245, 158, 11, 0.35); }
 .conf-low  { background: rgba(245, 158, 11, 0.12); color: #D97706; border: 1px solid rgba(245, 158, 11, 0.35); }
 .conf-out  { background: rgba(239, 68, 68, 0.12);  color: #DC2626; border: 1px solid rgba(239, 68, 68, 0.35); }
 .meta-tag  { color: #645F7A; font-size: 0.74rem; margin-left: 8px; }
@@ -511,6 +551,7 @@ def logout():
     st.session_state.auth_mode = "Login"
     st.session_state.active_suggestions = []
     st.session_state.pending_prompt = None
+    st.session_state.last_products = []
     st.session_state.active_session_id = str(uuid.uuid4())[:8]
     st.rerun()
 
@@ -518,17 +559,20 @@ def logout():
 def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
     if conf_value is None:
         return
+    conf_str = str(conf_value)
     try:
         conf_num = float(conf_value)
         label = f"{conf_num:.1f}%"
     except (ValueError, TypeError):
         conf_num = None
-        label = str(conf_value)
+        label = conf_str
 
     if "Out of Domain" in content:
         css_class, icon, status = "conf-out", "🔴", "Out of Domain"
-    elif "Low Confidence" in content or (conf_num is not None and conf_num < 76.0):
+    elif "Off-Topic" in conf_str or "Low Confidence" in content or (conf_num is not None and conf_num < 81.0):
         css_class, icon, status = "conf-low", "🟠", "Low Confidence"
+    elif "General Picks" in conf_str or "General top picks" in content:
+        css_class, icon, status = "conf-gen", "🟡", "General Picks"
     else:
         css_class, icon, status = "conf-high", "🟢", "High Confidence"
 
@@ -539,7 +583,7 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
     )
 
 
-# --- AUTHENTICATION PORTAL ---
+# --- AUTHENTICATION PORTAL (SHOPMAX-STYLE CLEAN SPLIT WITH PHOTO) ---
 if not st.session_state.authenticated:
     st.markdown('<div style="height: 18px;"></div>', unsafe_allow_html=True)
 
@@ -551,7 +595,7 @@ if not st.session_state.authenticated:
     <div class="brand-logo">AG<span>Chatbot</span></div>
     <h1 class="auth-hero-title">Welcome <span>Back!</span></h1>
     <p class="auth-hero-sub">
-        Sign in to continue your smart shopping journey. Compare products, add items to your cart, and generate instant GST bills.
+        Sign in to continue your smart shopping journey. Compare products, read quick reviews, and jump straight to Flipkart deals.
     </p>
     <img class="auth-hero-img"
          src="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=900&q=80"
@@ -559,14 +603,15 @@ if not st.session_state.authenticated:
     <div class="trust-strip">
         <div>Smart Picks</div>
         <div>Fast Compare</div>
-        <div>Live Cart</div>
-        <div>GST Billing</div>
+        <div>Flipkart Links</div>
+        <div>Saved Chats</div>
     </div>
 </div>
 """, unsafe_allow_html=True)
 
     with right_col:
         with st.container(border=True):
+            # Clean Pill Switcher (Login / Sign Up)
             m1, m2 = st.columns(2)
             with m1:
                 if st.button(
@@ -615,41 +660,21 @@ if not st.session_state.authenticated:
 
             elif st.session_state.auth_mode == "Sign Up":
                 st.markdown("### Create Your Account")
-                st.caption("Verify your email with a 6-digit OTP to register.")
+                st.caption("Join AGChatbot for faster product discovery.")
                 new_fname = st.text_input("Full Name", key="reg_fname", placeholder="Enter your full name")
                 new_user = st.text_input("Username", key="reg_user", placeholder="Choose a username")
-                new_email = st.text_input("Email Address", key="reg_email", placeholder="you@gmail.com")
+                new_email = st.text_input("Email Address", key="reg_email", placeholder="you@example.com")
                 new_pass = st.text_input("Password", type="password", key="reg_pass", placeholder="Create a password")
 
-                if st.button("Send Verification OTP", use_container_width=True):
-                    if new_user.strip() and new_email.strip():
-                        ok, msg = send_signup_otp(new_user, new_email)
-                        if ok:
-                            st.success(msg)
-                        else:
-                            st.error(msg)
-                    else:
-                        st.warning("Please enter Username and Email first.")
-
-                signup_otp = st.text_input("Enter 6-Digit OTP", key="reg_otp", placeholder="123456")
-
-                if st.button("Verify & Create Account →", type="primary", use_container_width=True):
-                    if (
-                        new_fname.strip()
-                        and new_user.strip()
-                        and new_email.strip()
-                        and new_pass.strip()
-                        and signup_otp.strip()
-                    ):
-                        success, msg = verify_signup_otp_and_register(
-                            new_user, new_fname, new_email, new_pass, signup_otp
-                        )
+                if st.button("Create Account →", type="primary", use_container_width=True):
+                    if new_fname.strip() and new_user.strip() and new_email.strip() and new_pass.strip():
+                        success, msg = register_user(new_user, new_fname, new_email, new_pass)
                         if success:
                             st.success(msg)
                         else:
                             st.error(msg)
                     else:
-                        st.warning("Please fill all fields including the OTP.")
+                        st.warning("Please fill in all required fields.")
 
             else:  # Reset Password
                 st.markdown("### Forgot Password?")
@@ -697,6 +722,7 @@ else:
             if st.button("+ New Chat", use_container_width=True, type="primary"):
                 st.session_state.active_session_id = f"session_{str(uuid.uuid4())[:6]}"
                 st.session_state.active_suggestions = []
+                st.session_state.last_products = []
                 st.rerun()
 
             st.markdown("##### Recent Chats")
@@ -713,26 +739,7 @@ else:
                     if st.button(f"{prefix}{short_title}", key=s_id, use_container_width=True):
                         st.session_state.active_session_id = s_id
                         st.session_state.active_suggestions = []
-                        st.rerun()
-
-            st.markdown("---")
-            bill = calculate_cart_bill(st.session_state.username)
-            with st.expander(f"🛒 My Cart ({bill['total_qty']} items · ₹{bill['grand_total']:,.0f})", expanded=False):
-                if not bill["items"]:
-                    st.caption("Cart empty hai. Chat mein bolo: *\"Add realme Buds Q to cart\"*")
-                else:
-                    for item in bill["items"]:
-                        c_name, c_del = st.columns([3, 1])
-                        c_name.markdown(f"**{item['product_name']}**\n\n{item['quantity']} × ₹{item['unit_price']:,.0f}")
-                        if c_del.button("✕", key=f"del_{item['id']}"):
-                            remove_cart_item(st.session_state.username, item["id"])
-                            st.rerun()
-                    st.markdown(f"**Total (incl. 18% GST): ₹{bill['grand_total']:,.2f}**")
-                    if st.button("🧾 Generate Bill", use_container_width=True):
-                        st.session_state.pending_prompt = "Show my cart and total bill"
-                        st.rerun()
-                    if st.button("🗑️ Clear Cart", use_container_width=True):
-                        clear_cart(st.session_state.username)
+                        st.session_state.last_products = []
                         st.rerun()
 
         st.markdown("---")
@@ -799,7 +806,7 @@ else:
         c1.metric("Registered Users", total_users, delta="Live")
         c2.metric("Chat Sessions", total_sessions)
         c3.metric("Total Queries", total_queries)
-        c4.metric("Confidence Gate", "LLM Router + 76%")
+        c4.metric("Confidence Gate", "81.0% Cutoff")
 
     # --- USER SHOPPING ASSISTANT VIEW ---
     else:
@@ -807,7 +814,7 @@ else:
 <div class="store-hero">
     <div class="store-badge">Smart AI Shopping</div>
     <h1 class="store-title">Shop Smarter, <span>Buy Better</span></h1>
-    <p class="store-sub">Hi {st.session_state.full_name} — compare products, add items to your cart, and generate instant GST bills.</p>
+    <p class="store-sub">Hi {st.session_state.full_name} — ask about phones, laptops, earbuds, or stationery and get instant Flipkart links.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -837,6 +844,9 @@ else:
                 if msg["role"] == "assistant":
                     render_confidence_badge(msg["content"], msg.get("confidence"))
 
+        if st.session_state.last_products:
+            render_product_gallery(st.session_state.last_products)
+
         if st.session_state.active_suggestions:
             st.markdown("##### Suggested Next Questions")
             cols = st.columns(len(st.session_state.active_suggestions))
@@ -846,7 +856,7 @@ else:
                     st.session_state.pending_prompt = clean_sug_text
                     st.rerun()
 
-        input_text = st.chat_input("Search products or say 'Add realme Buds Q to cart'...")
+        input_text = st.chat_input("Search products... (e.g., best earbuds under ₹2,000)")
 
         active_user_query = None
         if st.session_state.pending_prompt:
@@ -860,8 +870,8 @@ else:
                 st.markdown(active_user_query)
 
             start_time = time.time()
-            with st.spinner("Processing your request..."):
-                reply, suggestions, confidence = rag_engine.generate_response(
+            with st.spinner("Searching products & fetching photos..."):
+                reply, suggestions, confidence, product_names = rag_engine.generate_response(
                     user_query=active_user_query,
                     session_id=st.session_state.active_session_id,
                     jwt_token=st.session_state.jwt_token
@@ -873,4 +883,5 @@ else:
                 render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s")
 
             st.session_state.active_suggestions = suggestions
+            st.session_state.last_products = product_names
             st.rerun()

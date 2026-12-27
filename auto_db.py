@@ -87,23 +87,10 @@ def init_db():
         )
     ''')
 
-    # Safe migration if chat_history already exists without confidence column
     try:
         cursor.execute("ALTER TABLE chat_history ADD COLUMN confidence REAL DEFAULT NULL")
     except sqlite3.OperationalError:
         pass
-
-    # Persistent Cart Table
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS cart_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL,
-            product_name TEXT NOT NULL,
-            unit_price REAL NOT NULL,
-            quantity INTEGER DEFAULT 1,
-            added_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
 
     conn.commit()
     conn.close()
@@ -143,7 +130,6 @@ def dispatch_async_email(to_email: str, subject: str, body_html: str) -> tuple[b
 
 
 def send_signup_otp(username: str, email: str) -> tuple[bool, str]:
-    """Validates email format, checks duplicates, saves OTP in SQLite, and emails it."""
     u_clean = username.strip().lower()
     e_clean = email.strip().lower()
 
@@ -213,7 +199,7 @@ def register_user(username, full_name, email, password):
             <h2 style="color: #6D28D9;">Welcome to AGChatbot! 🛍️</h2>
             <p>Hi <b>{full_name.strip()}</b>,</p>
             <p>Your email has been verified and your account is now active with username: <code>{u_clean}</code>.</p>
-            <p>You can now log in to compare products, read reviews, and jump straight to Flipkart deals.</p>
+            <p>You can now log in to compare products, browse real photos, and jump straight to Flipkart deals.</p>
         </div>
         """
         ok, _ = dispatch_async_email(e_clean, "Welcome to AGChatbot!", welcome_html)
@@ -222,14 +208,12 @@ def register_user(username, full_name, email, password):
         return True, "Account verified & registered! You can log in now."
     except sqlite3.IntegrityError as e:
         conn.close()
-        err_msg = str(e)
-        if "email" in err_msg:
+        if "email" in str(e):
             return False, "This Email ID is already registered!"
         return False, "Username already taken! Choose another."
 
 
 def verify_signup_otp_and_register(username, full_name, email, password, otp):
-    """Verifies signup OTP from SQLite, registers the user, clears OTP, and sends welcome email."""
     e_clean = email.strip().lower()
     if not username.strip() or not full_name.strip() or not e_clean or not password.strip() or not otp.strip():
         return False, "All fields including OTP are required!"
@@ -388,71 +372,3 @@ def load_user_chat_history(username, session_id):
         {"role": row[0], "content": row[1], "confidence": row[2]}
         for row in rows
     ]
-
-
-# --- PERSISTENT CART & DETERMINISTIC BILLING FUNCTIONS ---
-
-def add_to_cart(username: str, product_name: str, unit_price: float = 0.0, quantity: int = 1):
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    u_clean = username.lower()
-    p_clean = product_name.strip()
-    cursor.execute(
-        "SELECT id, quantity FROM cart_items WHERE username = ? AND LOWER(product_name) = LOWER(?)",
-        (u_clean, p_clean)
-    )
-    row = cursor.fetchone()
-    if row:
-        cursor.execute("UPDATE cart_items SET quantity = ? WHERE id = ?", (row[1] + int(quantity), row[0]))
-    else:
-        cursor.execute(
-            "INSERT INTO cart_items (username, product_name, unit_price, quantity) VALUES (?, ?, ?, ?)",
-            (u_clean, p_clean, float(unit_price), int(quantity))
-        )
-    conn.commit()
-    conn.close()
-
-
-def get_cart_items(username: str):
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT id, product_name, unit_price, quantity FROM cart_items WHERE username = ? ORDER BY added_at DESC",
-        (username.lower(),)
-    )
-    rows = cursor.fetchall()
-    conn.close()
-    return [
-        {"id": r[0], "product_name": r[1], "unit_price": r[2], "quantity": r[3]}
-        for r in rows
-    ]
-
-
-def remove_cart_item(username: str, item_id: int):
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM cart_items WHERE id = ? AND username = ?", (item_id, username.lower()))
-    conn.commit()
-    conn.close()
-
-
-def clear_cart(username: str):
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM cart_items WHERE username = ?", (username.lower(),))
-    conn.commit()
-    conn.close()
-
-
-def calculate_cart_bill(username: str) -> dict:
-    items = get_cart_items(username)
-    subtotal = sum(item["unit_price"] * item["quantity"] for item in items)
-    gst = round(subtotal * 0.18, 2)
-    grand_total = round(subtotal + gst, 2)
-    return {
-        "items": items,
-        "subtotal": round(subtotal, 2),
-        "gst": gst,
-        "grand_total": grand_total,
-        "total_qty": sum(item["quantity"] for item in items)
-    }
