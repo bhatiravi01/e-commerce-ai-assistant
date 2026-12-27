@@ -13,3 +13,4 @@ python-dotenv
 -e .
 bcrypt
 PyJWT
+ddgs
