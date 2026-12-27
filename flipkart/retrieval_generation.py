@@ -399,7 +399,7 @@ def sanitize_text(text: str) -> str:
 
 
 def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
-    """Extracts product names, generates product preview images, and builds direct Flipkart links."""
+    """Builds clean product cards with real images (only if present in metadata) and direct Flipkart links."""
     if not docs:
         return ""
 
@@ -421,24 +421,22 @@ def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
             continue
         seen_titles.add(title.lower())
 
-        # Direct Flipkart Search/Buy URL
         flipkart_url = meta.get("product_url") or meta.get("url") or (
             f"https://www.flipkart.com/search?q={quote_plus(title)}"
         )
 
-        # Real image URL if present in AstraDB metadata, else Pollinations AI fallback
+        # Only show image if a REAL http URL exists in AstraDB metadata
         img_url = meta.get("image_url") or meta.get("image") or meta.get("img")
-        if not (img_url and str(img_url).startswith("http")):
-            img_url = (
-                f"https://image.pollinations.ai/prompt/"
-                f"{quote_plus(title + ' product photography clean white background')}"
-                f"?width=320&height=240&nologo=true"
+        if img_url and str(img_url).startswith("http"):
+            cards.append(
+                f"![{title}]({img_url})\n\n"
+                f"**{title}**\n\n"
+                f"[🛒 View on Flipkart ↗]({flipkart_url})\n"
             )
-
-        cards.append(
-            f"![{title}]({img_url})\n\n"
-            f"**{title}** — [🛒 Buy / View on Flipkart ↗]({flipkart_url})\n"
-        )
+        else:
+            cards.append(
+                f"**{title}** — [View on Flipkart ↗]({flipkart_url})\n"
+            )
 
         if len(cards) >= max_items:
             break
@@ -446,7 +444,7 @@ def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
     if not cards:
         return ""
 
-    return "\n\n---\n### 🛒 Quick Flipkart Links & Previews\n\n" + "\n".join(cards)
+    return "\n\n---\n### Quick Flipkart Links\n\n" + "\n\n".join(cards)
 
 
 def apply_security_guardrails(user_input: str) -> dict:
