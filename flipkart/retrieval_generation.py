@@ -361,10 +361,10 @@
 #         config={"configurable": {"session_id": "abhishek"}}
 #     )
 #     print("\nAnswer 4 (PII should be redacted before processing):\n", res4.content)
-
 import os
 import re
 import json
+from urllib.parse import quote_plus
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
@@ -395,6 +395,56 @@ def sanitize_text(text: str) -> str:
     text = re.sub(r'<br\s*/?>', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'<[^>]+>', ' ', text)
     return text.strip()
+
+
+def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
+    """Extracts product names, optional image URLs, and builds direct Flipkart links."""
+    if not docs:
+        return ""
+
+    seen_titles = set()
+    cards = []
+
+    for d in docs:
+        meta = getattr(d, "metadata", {}) or {}
+        content = sanitize_text(getattr(d, "page_content", ""))
+
+        raw_title = (
+            meta.get("product_name")
+            or meta.get("title")
+            or meta.get("name")
+            or content.split(".")[0][:75]
+        )
+        title = sanitize_text(str(raw_title)).strip(" :-")
+        if not title or title.lower() in seen_titles:
+            continue
+        seen_titles.add(title.lower())
+
+        # Direct Flipkart Search/Buy URL
+        flipkart_url = meta.get("product_url") or meta.get("url") or (
+            f"https://www.flipkart.com/search?q={quote_plus(title)}"
+        )
+
+        # Render real product image if saved in AstraDB metadata
+        img_url = meta.get("image_url") or meta.get("image") or meta.get("img")
+
+        if img_url and str(img_url).startswith("http"):
+            cards.append(
+                f"![{title}]({img_url})\n"
+                f"**{title}** — [🛒 Buy / View on Flipkart ↗]({flipkart_url})"
+            )
+        else:
+            cards.append(
+                f"- 🛍️ **{title}** — [🛒 View on Flipkart ↗]({flipkart_url})"
+            )
+
+        if len(cards) >= max_items:
+            break
+
+    if not cards:
+        return ""
+
+    return "\n\n---\n### 🛒 Quick Flipkart Links\n" + "\n".join(cards)
 
 
 def apply_security_guardrails(user_input: str) -> dict:
@@ -621,6 +671,7 @@ CONTEXT:
                 config={"configurable": {"session_id": session_id}}
             )
             bot_output = sanitize_text(response.content)
+            bot_output += build_product_cards_markdown(docs, max_items=3)
             suggestions = generate_llm_dynamic_suggestions(selected_llm, clean_text, context_str)
 
         save_chat_message(username, session_id, "user", user_query)
