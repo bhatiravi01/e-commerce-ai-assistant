@@ -208,10 +208,10 @@ st.set_page_config(
 )
 
 # --- SESSION DEFAULTS ---
-if "theme" not in st.session_state:
-    st.session_state.theme = "Light"  # Default: Crisp ShopMax Light
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
+if "auth_mode" not in st.session_state:
+    st.session_state.auth_mode = "Login"  # Login | Sign Up | Reset
 if "jwt_token" not in st.session_state:
     st.session_state.jwt_token = None
 if "username" not in st.session_state:
@@ -226,319 +226,233 @@ if "pending_prompt" not in st.session_state:
     st.session_state.pending_prompt = None
 
 
-def inject_theme_css(theme: str):
-    """ShopMax-inspired Royal Purple & Clean White (Light) / Obsidian (Dark) theme."""
-    if theme == "Light":
-        bg = "#F8F7FC"
-        sidebar_bg = "#FFFFFF"
-        surface = "#FFFFFF"
-        surface_soft = "#F3F0FF"
-        border = "#E7E2F7"
-        text_primary = "#171429"
-        text_muted = "#645F7A"
-        accent = "#6D28D9"
-        accent_hover = "#5B21B6"
-        hero_grad = "linear-gradient(135deg, #EDE9FE 0%, #F5F3FF 55%, #DDD6FE 100%)"
-        input_bg = "#FFFFFF"
-        shadow = "0 10px 30px rgba(109, 40, 217, 0.08)"
-    else:
-        bg = "#0C0B14"
-        sidebar_bg = "#12101D"
-        surface = "#181526"
-        surface_soft = "#231E3A"
-        border = "rgba(167, 139, 250, 0.18)"
-        text_primary = "#F5F3FF"
-        text_muted = "#A6A0C0"
-        accent = "#7C3AED"
-        accent_hover = "#6D28D9"
-        hero_grad = "linear-gradient(135deg, #2E1065 0%, #1E1B4B 60%, #181526 100%)"
-        input_bg = "#12101D"
-        shadow = "0 12px 34px rgba(0, 0, 0, 0.45)"
-
-    st.markdown(f"""
+# --- PERMANENT CLEAN SHOPMAX-STYLE LIGHT THEME ---
+st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
-html, body, [class*="css"], .stApp {{
+html, body, [class*="css"], .stApp {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
-    background-color: {bg} !important;
-    color: {text_primary} !important;
-}}
+    background-color: #F7F5FC !important;
+    color: #171429 !important;
+}
 
-header[data-testid="stHeader"] {{
-    background-color: {bg} !important;
+header[data-testid="stHeader"] {
+    background-color: #F7F5FC !important;
     border-bottom: none !important;
-}}
-#MainMenu, footer, [data-testid="stToolbar"] {{
+}
+#MainMenu, footer, [data-testid="stToolbar"] {
     visibility: hidden !important;
     height: 0px !important;
-}}
+}
 
-.block-container {{
-    padding-top: 1.8rem !important;
+.block-container {
+    padding-top: 2.2rem !important;
     padding-bottom: 4.5rem !important;
-    max-width: 1180px !important;
-}}
+    max-width: 1140px !important;
+}
 
 /* Sidebar */
-[data-testid="stSidebar"] {{
-    background-color: {sidebar_bg} !important;
-    border-right: 1px solid {border} !important;
-}}
-[data-testid="stSidebar"] * {{
-    color: {text_primary};
-}}
+[data-testid="stSidebar"] {
+    background-color: #FFFFFF !important;
+    border-right: 1px solid #E7E2F7 !important;
+}
+[data-testid="stSidebar"] * {
+    color: #171429;
+}
 
-/* Segmented Toggle (Light / Dark) */
-div[data-testid="stSegmentedControl"] {{
-    background: {surface} !important;
-    border: 1px solid {border} !important;
-    border-radius: 999px !important;
-    padding: 3px !important;
-}}
-div[data-testid="stSegmentedControl"] button {{
-    background: transparent !important;
-    color: {text_muted} !important;
-    border: none !important;
-    border-radius: 999px !important;
-    font-weight: 600 !important;
-    font-size: 0.82rem !important;
-    padding: 4px 12px !important;
-}}
-div[data-testid="stSegmentedControl"] button[aria-checked="true"],
-div[data-testid="stSegmentedControl"] button[aria-pressed="true"] {{
-    background: {accent} !important;
-    color: #FFFFFF !important;
-}}
-
-/* Login Left Promotional Panel (ShopMax style) */
-.auth-brand-panel {{
-    background: {hero_grad};
-    border: 1px solid {border};
-    border-radius: 24px;
-    padding: 40px 36px;
-    min-height: 490px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    box-shadow: {shadow};
-}}
-.brand-logo {{
-    font-size: 1.45rem;
+/* Left Brand Panel */
+.auth-brand-panel {
+    background: linear-gradient(145deg, #EDE9FE 0%, #F5F3FF 55%, #DDD6FE 100%);
+    border: 1px solid #E3DCFA;
+    border-radius: 26px;
+    padding: 36px 34px;
+    box-shadow: 0 14px 36px rgba(109, 40, 217, 0.09);
+}
+.brand-logo {
+    font-size: 1.5rem;
     font-weight: 800;
-    color: {accent};
+    color: #6D28D9;
     letter-spacing: -0.02em;
-}}
-.brand-logo span {{
-    color: {text_primary};
-}}
-.auth-hero-title {{
-    font-size: 2.5rem;
+}
+.brand-logo span {
+    color: #171429;
+}
+.auth-hero-title {
+    font-size: 2.4rem;
     font-weight: 800;
     line-height: 1.12;
     letter-spacing: -0.03em;
-    color: {text_primary};
-    margin: 22px 0 12px 0;
-}}
-.auth-hero-title span {{
-    color: {accent};
-}}
-.auth-hero-sub {{
-    font-size: 1rem;
-    color: {text_muted};
+    color: #171429;
+    margin: 18px 0 10px 0;
+}
+.auth-hero-title span {
+    color: #6D28D9;
+}
+.auth-hero-sub {
+    font-size: 0.96rem;
+    color: #5B5572;
     line-height: 1.55;
-    max-width: 380px;
-}}
-.trust-grid {{
+    margin-bottom: 20px;
+}
+.auth-hero-img {
+    width: 100%;
+    height: 230px;
+    object-fit: cover;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    box-shadow: 0 10px 26px rgba(109, 40, 217, 0.14);
+    margin-bottom: 18px;
+}
+.trust-strip {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 12px;
-    margin-top: 28px;
-}}
-.trust-card {{
-    background: {surface};
-    border: 1px solid {border};
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    background: #FFFFFF;
+    border: 1px solid #E7E2F7;
     border-radius: 14px;
-    padding: 12px 14px;
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: {text_primary};
-    box-shadow: 0 4px 12px rgba(0,0,0,0.03);
-}}
-.trust-sub {{
+    padding: 12px 10px;
+    text-align: center;
     font-size: 0.74rem;
-    font-weight: 400;
-    color: {text_muted};
-    margin-top: 2px;
-}}
+    font-weight: 700;
+    color: #2D264B;
+}
 
 /* Auth Right Card */
-div[data-testid="stVerticalBlockBorderWrapper"] {{
-    background: {surface} !important;
-    border: 1px solid {border} !important;
-    border-radius: 24px !important;
-    padding: 28px 28px 22px 28px !important;
-    box-shadow: {shadow} !important;
-}}
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #FFFFFF !important;
+    border: 1px solid #E7E2F7 !important;
+    border-radius: 26px !important;
+    padding: 30px 30px 24px 30px !important;
+    box-shadow: 0 14px 36px rgba(109, 40, 217, 0.08) !important;
+}
 
-/* Clean Tabs */
-.stTabs [data-baseweb="tab-list"] {{
-    display: flex !important;
-    gap: 6px !important;
-    background: {surface_soft} !important;
-    padding: 5px !important;
+/* Inputs */
+.stTextInput div[data-baseweb="input"] {
+    background-color: #FAF9FF !important;
+    border: 1.5px solid #E5E0F5 !important;
     border-radius: 12px !important;
-    margin-bottom: 18px !important;
-}}
-.stTabs [data-baseweb="tab"] {{
-    flex: 1 !important;
-    justify-content: center !important;
-    border-radius: 9px !important;
-    color: {text_muted} !important;
-    font-size: 0.92rem !important;
-    font-weight: 600 !important;
-    padding: 9px 10px !important;
-}}
-.stTabs [aria-selected="true"] {{
-    background: {surface} !important;
-    color: {accent} !important;
-    font-weight: 700 !important;
-    box-shadow: 0 2px 8px rgba(109, 40, 217, 0.12) !important;
-}}
-.stTabs [data-baseweb="tab-highlight"],
-.stTabs [data-baseweb="tab-border"] {{
-    display: none !important;
-}}
-
-/* Text Inputs (fixes white eye button in dark mode) */
-.stTextInput div[data-baseweb="input"] {{
-    background-color: {input_bg} !important;
-    border: 1px solid {border} !important;
-    border-radius: 12px !important;
-}}
-.stTextInput div[data-baseweb="input"]:focus-within {{
-    border-color: {accent} !important;
-    box-shadow: 0 0 0 2px rgba(109, 40, 217, 0.18) !important;
-}}
-.stTextInput input {{
+}
+.stTextInput div[data-baseweb="input"]:focus-within {
+    border-color: #6D28D9 !important;
+    background-color: #FFFFFF !important;
+    box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.14) !important;
+}
+.stTextInput input {
     background-color: transparent !important;
-    color: {text_primary} !important;
+    color: #171429 !important;
     border: none !important;
     padding: 11px 14px !important;
-}}
-.stTextInput button {{
-    background-color: transparent !important;
-    color: {text_muted} !important;
-    border: none !important;
-}}
-.stTextInput label {{
+    font-size: 0.94rem !important;
+}
+.stTextInput label {
     font-size: 0.85rem !important;
     font-weight: 600 !important;
-    color: {text_primary} !important;
-}}
+    color: #2D264B !important;
+}
+
+/* Buttons */
+.stButton > button, .stDownloadButton > button {
+    background: #FFFFFF !important;
+    color: #2D264B !important;
+    border: 1.5px solid #E5E0F5 !important;
+    border-radius: 12px !important;
+    font-weight: 600 !important;
+    font-size: 0.92rem !important;
+    padding: 0.62rem 1rem !important;
+    transition: all 0.18s ease !important;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+    border-color: #6D28D9 !important;
+    color: #6D28D9 !important;
+    background: #F5F3FF !important;
+}
+.stButton > button[kind="primary"] {
+    background: #6D28D9 !important;
+    color: #FFFFFF !important;
+    border: none !important;
+    font-weight: 700 !important;
+    box-shadow: 0 6px 18px rgba(109, 40, 217, 0.28) !important;
+}
+.stButton > button[kind="primary"]:hover {
+    background: #5B21B6 !important;
+    color: #FFFFFF !important;
+    transform: translateY(-1px) !important;
+}
 
 /* Storefront Hero Banner (Inside App) */
-.store-hero {{
-    background: {hero_grad};
-    border: 1px solid {border};
+.store-hero {
+    background: linear-gradient(135deg, #EDE9FE 0%, #F5F3FF 55%, #DDD6FE 100%);
+    border: 1px solid #E3DCFA;
     border-radius: 22px;
     padding: 28px 34px;
     margin-bottom: 18px;
-    box-shadow: {shadow};
-}}
-.store-badge {{
+    box-shadow: 0 10px 28px rgba(109, 40, 217, 0.08);
+}
+.store-badge {
     display: inline-block;
-    background: {surface};
-    color: {accent};
-    border: 1px solid {border};
+    background: #FFFFFF;
+    color: #6D28D9;
+    border: 1px solid #E3DCFA;
     font-size: 0.76rem;
     font-weight: 700;
     padding: 4px 12px;
     border-radius: 999px;
     margin-bottom: 10px;
-}}
-.store-title {{
+}
+.store-title {
     font-size: 2rem;
     font-weight: 800;
     letter-spacing: -0.025em;
-    color: {text_primary};
+    color: #171429;
     margin: 0;
-    line-height: 1.15;
-}}
-.store-title span {{
-    color: {accent};
-}}
-.store-sub {{
-    color: {text_muted};
+}
+.store-title span {
+    color: #6D28D9;
+}
+.store-sub {
+    color: #5B5572;
     font-size: 0.95rem;
     margin-top: 6px;
     margin-bottom: 0;
-}}
-
-/* Buttons */
-.stButton > button, .stDownloadButton > button {{
-    background: {surface} !important;
-    color: {text_primary} !important;
-    border: 1px solid {border} !important;
-    border-radius: 12px !important;
-    font-weight: 600 !important;
-    font-size: 0.9rem !important;
-    padding: 0.6rem 1rem !important;
-    transition: all 0.18s ease !important;
-}}
-.stButton > button:hover, .stDownloadButton > button:hover {{
-    border-color: {accent} !important;
-    color: {accent} !important;
-    transform: translateY(-1px) !important;
-}}
-.stButton > button[kind="primary"] {{
-    background: {accent} !important;
-    color: #FFFFFF !important;
-    border: none !important;
-    font-weight: 700 !important;
-}}
-.stButton > button[kind="primary"]:hover {{
-    background: {accent_hover} !important;
-    color: #FFFFFF !important;
-    box-shadow: 0 8px 20px rgba(109, 40, 217, 0.30) !important;
-}}
+}
 
 /* Chat Messages */
-.stChatMessage {{
-    background: {surface} !important;
-    border: 1px solid {border} !important;
+.stChatMessage {
+    background: #FFFFFF !important;
+    border: 1px solid #E7E2F7 !important;
     border-radius: 16px !important;
     padding: 16px 20px !important;
     margin-bottom: 12px !important;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04) !important;
-}}
-.stChatMessage:has([data-testid="chatAvatarIcon-user"]) {{
-    background: {surface_soft} !important;
-    border-color: {border} !important;
-}}
+    box-shadow: 0 4px 14px rgba(109, 40, 217, 0.04) !important;
+}
+.stChatMessage:has([data-testid="chatAvatarIcon-user"]) {
+    background: #F3F0FF !important;
+    border-color: #DDD6FE !important;
+}
 
-/* Bottom Chat Bar */
-[data-testid="stBottom"] {{
-    background: {bg} !important;
-    border-top: 1px solid {border} !important;
-}}
-.stChatInput textarea {{
-    background-color: {input_bg} !important;
-    color: {text_primary} !important;
-    border: 1px solid {border} !important;
+/* Bottom Chat Input */
+[data-testid="stBottom"] {
+    background: #F7F5FC !important;
+    border-top: 1px solid #E7E2F7 !important;
+}
+.stChatInput textarea {
+    background-color: #FFFFFF !important;
+    color: #171429 !important;
+    border: 1.5px solid #E5E0F5 !important;
     border-radius: 12px !important;
-}}
+}
 
-/* Metric Cards */
-[data-testid="stMetric"] {{
-    background: {surface} !important;
-    border: 1px solid {border} !important;
+/* Metrics */
+[data-testid="stMetric"] {
+    background: #FFFFFF !important;
+    border: 1px solid #E7E2F7 !important;
     border-radius: 16px !important;
     padding: 18px 20px !important;
-}}
+}
 
-/* Confidence Pill Badges */
-.conf-badge {{
+/* Confidence Badges */
+.conf-badge {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -547,28 +461,25 @@ div[data-testid="stVerticalBlockBorderWrapper"] {{
     font-size: 0.76rem;
     font-weight: 600;
     margin-top: 10px;
-}}
-.conf-high {{ background: rgba(16, 185, 129, 0.14); color: #059669; border: 1px solid rgba(16, 185, 129, 0.35); }}
-.conf-low  {{ background: rgba(245, 158, 11, 0.14); color: #D97706; border: 1px solid rgba(245, 158, 11, 0.35); }}
-.conf-out  {{ background: rgba(239, 68, 68, 0.14);  color: #DC2626; border: 1px solid rgba(239, 68, 68, 0.35); }}
-.meta-tag  {{ color: {text_muted}; font-size: 0.74rem; margin-left: 8px; }}
+}
+.conf-high { background: rgba(16, 185, 129, 0.12); color: #059669; border: 1px solid rgba(16, 185, 129, 0.35); }
+.conf-low  { background: rgba(245, 158, 11, 0.12); color: #D97706; border: 1px solid rgba(245, 158, 11, 0.35); }
+.conf-out  { background: rgba(239, 68, 68, 0.12);  color: #DC2626; border: 1px solid rgba(239, 68, 68, 0.35); }
+.meta-tag  { color: #645F7A; font-size: 0.74rem; margin-left: 8px; }
 
 /* Sidebar Profile */
-.profile-card {{
-    background: {surface_soft};
-    border: 1px solid {border};
+.profile-card {
+    background: #F3F0FF;
+    border: 1px solid #E7E2F7;
     border-radius: 14px;
     padding: 12px 14px;
     margin-bottom: 10px;
-}}
-.profile-name {{ font-weight: 700; font-size: 0.92rem; color: {text_primary}; }}
-.profile-user {{ font-size: 0.76rem; color: {text_muted}; }}
-hr {{ border-color: {border} !important; }}
+}
+.profile-name { font-weight: 700; font-size: 0.92rem; color: #171429; }
+.profile-user { font-size: 0.76rem; color: #645F7A; }
+hr { border-color: #E7E2F7 !important; }
 </style>
 """, unsafe_allow_html=True)
-
-
-inject_theme_css(st.session_state.theme)
 
 
 @st.cache_resource
@@ -584,6 +495,7 @@ def logout():
     st.session_state.jwt_token = None
     st.session_state.username = None
     st.session_state.full_name = None
+    st.session_state.auth_mode = "Login"
     st.session_state.active_suggestions = []
     st.session_state.pending_prompt = None
     st.session_state.active_session_id = str(uuid.uuid4())[:8]
@@ -614,48 +526,58 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
     )
 
 
-# --- AUTHENTICATION PORTAL (SHOPMAX-INSPIRED SPLIT LAYOUT) ---
+# --- AUTHENTICATION PORTAL (SHOPMAX-STYLE CLEAN SPLIT WITH PHOTO) ---
 if not st.session_state.authenticated:
-    _, toggle_col = st.columns([6, 1.3])
-    with toggle_col:
-        selected_theme = st.segmented_control(
-            "Theme",
-            options=["Light", "Dark"],
-            default=st.session_state.theme,
-            label_visibility="collapsed"
-        )
-        if selected_theme and selected_theme != st.session_state.theme:
-            st.session_state.theme = selected_theme
-            st.rerun()
+    st.markdown('<div style="height: 18px;"></div>', unsafe_allow_html=True)
 
     left_col, right_col = st.columns([1.15, 1], gap="large")
 
     with left_col:
         st.markdown("""
 <div class="auth-brand-panel">
-    <div>
-        <div class="brand-logo">AG<span>Chatbot</span></div>
-        <h1 class="auth-hero-title">Welcome <span>Back!</span></h1>
-        <p class="auth-hero-sub">
-            Sign in to continue your smart shopping journey. Compare products, read quick reviews, and jump straight to Flipkart deals.
-        </p>
-    </div>
-    <div class="trust-grid">
-        <div class="trust-card">Smart Picks<div class="trust-sub">Tailored to your budget</div></div>
-        <div class="trust-card">Fast Compare<div class="trust-sub">Specs side by side</div></div>
-        <div class="trust-card">Direct Links<div class="trust-sub">One-click Flipkart buy</div></div>
-        <div class="trust-card">Chat History<div class="trust-sub">Saved & searchable</div></div>
+    <div class="brand-logo">AG<span>Chatbot</span></div>
+    <h1 class="auth-hero-title">Welcome <span>Back!</span></h1>
+    <p class="auth-hero-sub">
+        Sign in to continue your smart shopping journey. Compare products, read quick reviews, and jump straight to Flipkart deals.
+    </p>
+    <img class="auth-hero-img"
+         src="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=900&q=80"
+         alt="Shopping Showcase" />
+    <div class="trust-strip">
+        <div>Smart Picks</div>
+        <div>Fast Compare</div>
+        <div>Flipkart Links</div>
+        <div>Saved Chats</div>
     </div>
 </div>
 """, unsafe_allow_html=True)
 
     with right_col:
         with st.container(border=True):
-            tab_login, tab_reg, tab_reset = st.tabs(["Login", "Sign Up", "Reset"])
+            # Clean Pill Switcher (Login / Sign Up)
+            m1, m2 = st.columns(2)
+            with m1:
+                if st.button(
+                    "Login",
+                    type="primary" if st.session_state.auth_mode == "Login" else "secondary",
+                    use_container_width=True
+                ):
+                    st.session_state.auth_mode = "Login"
+                    st.rerun()
+            with m2:
+                if st.button(
+                    "Sign Up",
+                    type="primary" if st.session_state.auth_mode == "Sign Up" else "secondary",
+                    use_container_width=True
+                ):
+                    st.session_state.auth_mode = "Sign Up"
+                    st.rerun()
 
-            with tab_login:
+            st.markdown('<div style="height: 10px;"></div>', unsafe_allow_html=True)
+
+            if st.session_state.auth_mode == "Login":
                 st.markdown("### Login to Your Account")
-                st.caption("Enter your details to access your account.")
+                st.caption("Enter your username and password to continue.")
                 username_in = st.text_input("Username", key="login_user", placeholder="Enter your username")
                 password_in = st.text_input("Password", type="password", key="login_pass", placeholder="Enter your password")
 
@@ -674,8 +596,13 @@ if not st.session_state.authenticated:
                     else:
                         st.warning("Please enter both Username and Password.")
 
-            with tab_reg:
-                st.markdown("### Create Account")
+                st.markdown('<div style="height: 6px;"></div>', unsafe_allow_html=True)
+                if st.button("Forgot Password?", use_container_width=True):
+                    st.session_state.auth_mode = "Reset"
+                    st.rerun()
+
+            elif st.session_state.auth_mode == "Sign Up":
+                st.markdown("### Create Your Account")
                 st.caption("Join AGChatbot for faster product discovery.")
                 new_fname = st.text_input("Full Name", key="reg_fname", placeholder="Enter your full name")
                 new_user = st.text_input("Username", key="reg_user", placeholder="Choose a username")
@@ -692,9 +619,9 @@ if not st.session_state.authenticated:
                     else:
                         st.warning("Please fill in all required fields.")
 
-            with tab_reset:
+            else:  # Reset Password
                 st.markdown("### Forgot Password?")
-                st.caption("Verify your email with a 6-digit OTP.")
+                st.caption("Verify your registered email with a 6-digit OTP.")
                 reset_email = st.text_input("Registered Email", key="rst_email", placeholder="you@example.com")
                 if st.button("Send OTP", use_container_width=True):
                     if reset_email.strip():
@@ -719,23 +646,14 @@ if not st.session_state.authenticated:
                     else:
                         st.warning("Please fill OTP and new password.")
 
+                if st.button("← Back to Login", use_container_width=True):
+                    st.session_state.auth_mode = "Login"
+                    st.rerun()
+
 # --- MAIN STOREFRONT + CHAT DASHBOARD ---
 else:
     with st.sidebar:
-        st.markdown(f'<div class="brand-logo" style="margin-bottom: 12px;">AG<span>Chatbot</span></div>', unsafe_allow_html=True)
-
-        st.caption("THEME")
-        chosen_theme = st.segmented_control(
-            "Theme Mode",
-            options=["Light", "Dark"],
-            default=st.session_state.theme,
-            label_visibility="collapsed"
-        )
-        if chosen_theme and chosen_theme != st.session_state.theme:
-            st.session_state.theme = chosen_theme
-            st.rerun()
-
-        st.markdown("---")
+        st.markdown('<div class="brand-logo" style="margin-bottom: 14px;">AG<span>Chatbot</span></div>', unsafe_allow_html=True)
 
         is_admin = st.session_state.username in ["admin", "ravindrabhati", "ravindrabhati1007"]
         if is_admin:
