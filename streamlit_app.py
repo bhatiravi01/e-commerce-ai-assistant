@@ -526,7 +526,7 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
 
     if "Out of Domain" in content:
         css_class, icon, status = "conf-out", "🔴", "Out of Domain"
-    elif "Low Confidence" in content or (conf_num is not None and conf_num < 70.0):
+    elif "Low Confidence" in content or (conf_num is not None and conf_num < 76.0):
         css_class, icon, status = "conf-low", "🟠", "Low Confidence"
     else:
         css_class, icon, status = "conf-high", "🟢", "High Confidence"
@@ -550,7 +550,7 @@ if not st.session_state.authenticated:
     <div class="brand-logo">AG<span>Chatbot</span></div>
     <h1 class="auth-hero-title">Welcome <span>Back!</span></h1>
     <p class="auth-hero-sub">
-        Sign in to continue your smart shopping journey. Compare products, read quick reviews, and jump straight to Flipkart deals.
+        Sign in to continue your smart shopping journey. Compare products, read quick reviews, and get instant recommendations.
     </p>
     <img class="auth-hero-img"
          src="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=900&q=80"
@@ -558,7 +558,7 @@ if not st.session_state.authenticated:
     <div class="trust-strip">
         <div>Smart Picks</div>
         <div>Fast Compare</div>
-        <div>Flipkart Links</div>
+        <div>Review Verdict</div>
         <div>Saved Chats</div>
     </div>
 </div>
@@ -779,7 +779,7 @@ else:
         c1.metric("Registered Users", total_users, delta="Live")
         c2.metric("Chat Sessions", total_sessions)
         c3.metric("Total Queries", total_queries)
-        c4.metric("Confidence Gate", "70.0% Cutoff")
+        c4.metric("Confidence Gate", "76.0% Cutoff")
 
     # --- USER SHOPPING ASSISTANT VIEW ---
     else:
@@ -787,7 +787,7 @@ else:
 <div class="store-hero">
     <div class="store-badge">Smart AI Shopping</div>
     <h1 class="store-title">Shop Smarter, <span>Buy Better</span></h1>
-    <p class="store-sub">Hi {st.session_state.full_name} — ask about phones, laptops, earbuds, or stationery and get instant Flipkart links.</p>
+    <p class="store-sub">Hi {st.session_state.full_name} — ask about earbuds, phones, laptops, or stationery for instant comparisons and review verdicts.</p>
 </div>
 """, unsafe_allow_html=True)
 

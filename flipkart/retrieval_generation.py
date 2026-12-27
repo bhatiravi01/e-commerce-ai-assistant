@@ -377,10 +377,10 @@ from auto_db import verify_jwt_token, save_chat_message, check_rate_limit
 
 load_dotenv()
 
-CONFIDENCE_THRESHOLD = 0.70  # Lets valid product queries (~70%+) through to LLM
+CONFIDENCE_THRESHOLD = 0.76  # Blocks off-topic (~73%), allows shopping queries (~77%+)
 
 session_memory_store = {}
-low_confidence_streak = {}  # Tracks consecutive < 0.70 queries per session_id
+low_confidence_streak = {}  # Tracks consecutive < 0.76 queries per session_id
 
 
 def get_session_history(session_id: str):
@@ -423,7 +423,7 @@ def generate_llm_dynamic_suggestions(llm, user_query: str, product_context: str)
         prompt_text = f"""Based on the user query: "{user_query}" and product context:
 "{product_context[:600]}"
 
-Generate exactly 3 short, relevant follow-up questions/prompts that the user might want to ask next about what they actually asked for (e.g., brand comparison, specifications, durability, prices, or budget alternatives).
+Generate exactly 3 short, relevant follow-up shopping questions/prompts that the user might want to ask next about what they actually asked for (e.g., brand comparison, specifications, durability, prices, or budget alternatives).
 Return ONLY a valid JSON array of 3 strings. Example format:
 ["💡 Compare prices with top alternative brands", "💡 Check battery life and performance", "💡 Show budget-friendly options"]"""
 
@@ -540,7 +540,7 @@ Be warm, concise, and ask how you can help them find smartphones, laptops, earbu
                 confidence_pct = 0.0
                 confidence_score = f"0.0% Match ({active_model_name})"
 
-            # --- Low-Confidence (< 0.70) & 3-Strike Out-of-Domain Fallback ---
+            # --- Low-Confidence (< 0.76) & 3-Strike Out-of-Domain Fallback ---
             if avg_score < CONFIDENCE_THRESHOLD:
                 streak = low_confidence_streak.get(session_id, 0) + 1
                 low_confidence_streak[session_id] = streak
@@ -573,19 +573,20 @@ Be warm, concise, and ask how you can help them find smartphones, laptops, earbu
                 save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)
                 return bot_output, suggestions, confidence_score
 
-            # High confidence (>= 0.70): reset consecutive low-confidence streak
+            # High confidence (>= 0.76): reset consecutive low-confidence streak
             low_confidence_streak[session_id] = 0
 
             SYSTEM_PROMPT = f"""You are the AGChatbot Smart Shopping Assistant serving "{user_display_name}".
 
 Rules:
-1. NEVER claim your name is {user_display_name}. Greet naturally if appropriate.
-2. NEVER say phrases like "in the provided context", "information you provided", or refuse a normal shopping query.
-3. NEVER generate image links, Markdown images, or external URLs.
-4. HYBRID RAG RULE:
+1. DOMAIN SCOPE: ONLY answer shopping, product recommendation, comparison, and review queries. NEVER write programming code, recipes, weather updates, sports trivia, or answer non-shopping questions—politely remind the user that you only assist with shopping and products.
+2. NEVER claim your name is {user_display_name}. Greet naturally if appropriate.
+3. NEVER say phrases like "in the provided context", "information you provided", or refuse a valid shopping query.
+4. NEVER generate image links, Markdown images, or external URLs.
+5. HYBRID RAG RULE:
    - If the CONTEXT below contains products matching the user's request, base your recommendations strictly on the CONTEXT (specs, reviews, highlights).
-   - If the CONTEXT does NOT contain matching products for the user's request (e.g., user asked for 5G smartphones/laptops but context has earbuds), still HELP the user properly using your general e-commerce knowledge to suggest the top options, adding one short italicized line at the end: *Note: These are general top recommendations; live catalog reviews for this category aren't loaded yet.*
-5. FORMATTING:
+   - If the CONTEXT does NOT contain matching products for the user's shopping request (e.g., user asked for 5G smartphones/laptops but context has earbuds), still HELP the user properly using your general e-commerce knowledge to suggest the top options, adding one short italicized line at the end: *Note: These are general top recommendations; live catalog reviews for this category aren't loaded yet.*
+6. FORMATTING:
    - Start with a crisp 1-line summary.
    - For each top product (up to 3–5 as requested), use a bold heading (**1. Product Name**) with concise bullets for **Key Highlights**, **Best For**, and **Approx. Price / Sentiment**.
    - When comparing multiple products, include a neat Markdown comparison table (no `<br>` or raw HTML tags).
