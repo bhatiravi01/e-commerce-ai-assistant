@@ -201,7 +201,7 @@ from auto_db import (
 )
 
 st.set_page_config(
-    page_title="Enterprise AI Shopping Platform",
+    page_title="AGChatbot",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -269,7 +269,7 @@ html, body, [class*="css"], .stApp {{
     color: {text_primary} !important;
 }}
 
-/* FIX: Remove white top header bar completely */
+/* Remove white top header bar completely */
 header[data-testid="stHeader"] {{
     background-color: {bg} !important;
     border-bottom: none !important;
@@ -279,11 +279,11 @@ header[data-testid="stHeader"] {{
     height: 0px !important;
 }}
 
-/* Proper spacing so Dark/Light toggle is NEVER clipped */
+/* Proper spacing so Dark/Light toggle is never clipped */
 .block-container {{
     padding-top: 2.2rem !important;
     padding-bottom: 4rem !important;
-    max-width: 1160px !important;
+    max-width: 1120px !important;
 }}
 
 /* Sidebar styling */
@@ -295,7 +295,7 @@ header[data-testid="stHeader"] {{
     color: {text_primary};
 }}
 
-/* Theme Segmented Toggle Visibility Fix */
+/* Theme Segmented Toggle */
 [data-testid="stSegmentedControl"] {{
     background: {surface} !important;
     border: 1px solid {border} !important;
@@ -339,12 +339,12 @@ header[data-testid="stHeader"] {{
     display: none !important;
 }}
 
-/* Hero / Info Cards */
+/* Header Card inside Chat & Admin */
 .hero-card {{
     background: {surface};
     border: 1px solid {border};
     border-radius: 20px;
-    padding: 26px 30px;
+    padding: 24px 28px;
     margin-bottom: 20px;
     box-shadow: {shadow};
     position: relative;
@@ -358,7 +358,7 @@ header[data-testid="stHeader"] {{
     background: {accent_grad};
 }}
 .hero-title {{
-    font-size: 2.05rem;
+    font-size: 1.9rem;
     font-weight: 800;
     letter-spacing: -0.025em;
     margin: 0;
@@ -369,70 +369,9 @@ header[data-testid="stHeader"] {{
 }}
 .hero-subtitle {{
     color: {text_muted};
-    font-size: 0.96rem;
-    margin-top: 10px;
+    font-size: 0.94rem;
+    margin-top: 8px;
     margin-bottom: 0;
-    line-height: 1.55;
-}}
-.status-row {{
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 16px;
-}}
-.status-pill {{
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 0.76rem;
-    font-weight: 600;
-    padding: 5px 12px;
-    border-radius: 999px;
-    background: {surface_hover};
-    border: 1px solid {border};
-    color: {text_primary};
-}}
-.dot-live {{
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #10b981;
-    box-shadow: 0 0 8px #10b981;
-}}
-
-/* Architecture Highlights on Login Page */
-.arch-card {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 16px;
-    padding: 18px 20px;
-    margin-top: 14px;
-}}
-.arch-title {{
-    font-size: 0.78rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: {text_muted};
-    margin-bottom: 12px;
-}}
-.arch-item {{
-    padding: 10px 0;
-    border-bottom: 1px solid {border};
-}}
-.arch-item:last-child {{
-    border-bottom: none;
-    padding-bottom: 0;
-}}
-.arch-item-head {{
-    font-size: 0.92rem;
-    font-weight: 700;
-    color: {text_primary};
-}}
-.arch-item-desc {{
-    font-size: 0.82rem;
-    color: {text_muted};
-    margin-top: 2px;
 }}
 
 /* Chat Messages */
@@ -618,10 +557,10 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
     )
 
 
-# --- AUTHENTICATION PORTAL (ENTERPRISE SPLIT LAYOUT) ---
+# --- AUTHENTICATION PORTAL (CLEAN REAL-WORLD LOGIN) ---
 if not st.session_state.authenticated:
-    top_l, top_r = st.columns([5, 1.3])
-    with top_r:
+    _, toggle_col = st.columns([6, 1.2])
+    with toggle_col:
         selected_theme = st.segmented_control(
             "Theme",
             options=["Dark", "Light"],
@@ -632,57 +571,24 @@ if not st.session_state.authenticated:
             st.session_state.theme = selected_theme
             st.rerun()
 
-    left_col, gap_col, right_col = st.columns([1.15, 0.12, 1])
+    st.markdown('<div style="height: 28px;"></div>', unsafe_allow_html=True)
 
-    with left_col:
+    _, center_col, _ = st.columns([1.2, 1.6, 1.2])
+    with center_col:
         st.markdown("""
-<div class="hero-card" style="margin-top: 10px;">
-    <div style="font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; color: #818cf8; text-transform: uppercase; margin-bottom: 10px;">
-        AGChatbot · Production RAG Platform
-    </div>
-    <h1 class="hero-title">Enterprise AI Shopping Platform</h1>
-    <p class="hero-subtitle">
-        A production-grade conversational commerce engine combining semantic vector retrieval,
-        adaptive dual-LLM routing, and confidence-gated guardrails.
-    </p>
-    <div class="status-row">
-        <span class="status-pill"><span class="dot-live"></span> AstraDB Vector Store</span>
-        <span class="status-pill">BGE-Base-EN v1.5</span>
-        <span class="status-pill">Dual Groq LLMs</span>
-        <span class="status-pill">JWT + Bcrypt Auth</span>
-    </div>
-</div>
-
-<div class="arch-card">
-    <div class="arch-title">System Architecture</div>
-    <div class="arch-item">
-        <div class="arch-item-head">Adaptive Query Routing</div>
-        <div class="arch-item-desc">Routes simple lookups to GPT-OSS-20B and complex comparisons to GPT-OSS-120B.</div>
-    </div>
-    <div class="arch-item">
-        <div class="arch-item-head">Calibrated Confidence Gate (0.81)</div>
-        <div class="arch-item-desc">Prevents hallucinations using cosine similarity scoring with a 3-strike out-of-domain fallback.</div>
-    </div>
-    <div class="arch-item">
-        <div class="arch-item-head">Direct Flipkart Commerce Links</div>
-        <div class="arch-item-desc">Every recommendation surfaces clickable Flipkart product links and structured comparisons.</div>
-    </div>
-    <div class="arch-item">
-        <div class="arch-item-head">Persistent Telemetry & Audit Logs</div>
-        <div class="arch-item-desc">SQLite session tracking with JWT-protected APIs, rate limiting, and TXT/JSON exports.</div>
-    </div>
+<div style="text-align: center; margin-bottom: 24px;">
+    <h1 style="font-size: 2.2rem; font-weight: 800; margin: 0; letter-spacing: -0.02em;">AGChatbot</h1>
+    <p style="font-size: 0.96rem; opacity: 0.65; margin-top: 6px;">Smart AI Shopping Assistant</p>
 </div>
 """, unsafe_allow_html=True)
 
-    with right_col:
-        st.markdown('<div style="height: 10px;"></div>', unsafe_allow_html=True)
         tab_login, tab_reg, tab_reset = st.tabs(["Sign In", "Create Account", "Reset Password"])
 
         with tab_login:
-            st.markdown("### Welcome Back")
             username_in = st.text_input("Username", key="login_user", placeholder="Enter your username")
             password_in = st.text_input("Password", type="password", key="login_pass", placeholder="Enter your password")
 
+            st.markdown('<div style="height: 6px;"></div>', unsafe_allow_html=True)
             if st.button("Sign In", type="primary", use_container_width=True):
                 if username_in.strip() and password_in.strip():
                     success, res, full_name = login_user(username_in, password_in)
@@ -692,7 +598,6 @@ if not st.session_state.authenticated:
                         st.session_state.username = username_in.strip().lower()
                         st.session_state.full_name = full_name
                         st.session_state.active_session_id = f"session_{str(uuid.uuid4())[:6]}"
-                        st.success(f"Welcome back, {full_name}!")
                         st.rerun()
                     else:
                         st.error(res)
@@ -700,12 +605,12 @@ if not st.session_state.authenticated:
                     st.warning("Please enter both Username and Password.")
 
         with tab_reg:
-            st.markdown("### Create Your Account")
-            new_fname = st.text_input("Full Name", key="reg_fname", placeholder="e.g., Ravindra Bhati")
-            new_user = st.text_input("Choose Username", key="reg_user", placeholder="Unique username")
-            new_email = st.text_input("Email Address", key="reg_email", placeholder="you@example.com")
-            new_pass = st.text_input("Password", type="password", key="reg_pass", placeholder="Create a strong password")
+            new_fname = st.text_input("Full Name", key="reg_fname", placeholder="Enter your full name")
+            new_user = st.text_input("Username", key="reg_user", placeholder="Choose a username")
+            new_email = st.text_input("Email", key="reg_email", placeholder="you@example.com")
+            new_pass = st.text_input("Password", type="password", key="reg_pass", placeholder="Create a password")
 
+            st.markdown('<div style="height: 6px;"></div>', unsafe_allow_html=True)
             if st.button("Create Account", type="primary", use_container_width=True):
                 if new_fname.strip() and new_user.strip() and new_email.strip() and new_pass.strip():
                     success, msg = register_user(new_user, new_fname, new_email, new_pass)
@@ -717,10 +622,8 @@ if not st.session_state.authenticated:
                     st.warning("Please fill in all required fields.")
 
         with tab_reset:
-            st.markdown("### Reset Password via OTP")
             reset_email = st.text_input("Registered Email", key="rst_email", placeholder="you@example.com")
-
-            if st.button("Send Verification OTP", use_container_width=True):
+            if st.button("Send OTP", use_container_width=True):
                 if reset_email.strip():
                     success, msg = send_password_reset_otp(reset_email)
                     if success:
@@ -728,13 +631,12 @@ if not st.session_state.authenticated:
                     else:
                         st.error(msg)
                 else:
-                    st.warning("Please enter your registered email ID.")
+                    st.warning("Please enter your registered email.")
 
-            st.markdown("---")
-            input_otp = st.text_input("Enter 6-Digit OTP", key="rst_otp", placeholder="123456")
-            new_password = st.text_input("New Password", type="password", key="rst_newpass")
+            input_otp = st.text_input("6-Digit OTP", key="rst_otp", placeholder="Enter OTP")
+            new_password = st.text_input("New Password", type="password", key="rst_newpass", placeholder="Enter new password")
 
-            if st.button("Update Password", type="primary", use_container_width=True):
+            if st.button("Reset Password", type="primary", use_container_width=True):
                 if reset_email.strip() and input_otp.strip() and new_password.strip():
                     success, msg = verify_otp_and_reset_password(reset_email, input_otp, new_password)
                     if success:
@@ -749,8 +651,8 @@ else:
     with st.sidebar:
         st.markdown("""
 <div style="padding: 4px 0 10px 0;">
-    <div style="font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em;">AGChatbot Pro</div>
-    <div style="font-size: 0.76rem; color: #a1a1aa;">Enterprise RAG Assistant</div>
+    <div style="font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em;">AGChatbot</div>
+    <div style="font-size: 0.76rem; color: #a1a1aa;">AI Shopping Assistant</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -805,7 +707,7 @@ else:
 
         history = load_user_chat_history(st.session_state.username, st.session_state.active_session_id)
         if history and view_mode == "Shopping Chat":
-            with st.expander("Export Audit Logs"):
+            with st.expander("Export Chat"):
                 export_text = f"--- CHAT TRANSCRIPT: {st.session_state.active_session_id} ---\n\n"
                 for m in history:
                     export_text += f"[{m['role'].upper()}]: {m['content']}\n\n"
@@ -840,7 +742,7 @@ else:
         st.markdown("""
 <div class="hero-card">
     <h1 class="hero-title">System Telemetry & Analytics</h1>
-    <p class="hero-subtitle">Real-time database metrics, security guardrails, and RAG confidence tracking.</p>
+    <p class="hero-subtitle">Real-time usage metrics and session counts.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -864,14 +766,8 @@ else:
     else:
         st.markdown("""
 <div class="hero-card">
-    <h1 class="hero-title">Enterprise AI Shopping Assistant</h1>
+    <h1 class="hero-title">AGChatbot</h1>
     <p class="hero-subtitle">Ask about smartphones, laptops, earbuds, specs, comparisons, or budget picks.</p>
-    <div class="status-row">
-        <span class="status-pill"><span class="dot-live"></span> AstraDB Vector RAG</span>
-        <span class="status-pill">BGE-Base-EN v1.5</span>
-        <span class="status-pill">Guardrail Cutoff: 81%</span>
-        <span class="status-pill">Groq GPT-OSS</span>
-    </div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -879,7 +775,7 @@ else:
 
         if not history:
             st.markdown(f"#### Welcome, {st.session_state.full_name}")
-            st.caption("Pick a quick starter below or type your custom question:")
+            st.caption("Pick a quick starter below or type your question:")
 
             q1, q2, q3, q4 = st.columns(4)
             if q1.button("5G Smartphones\nUnder ₹20,000", use_container_width=True):
@@ -926,7 +822,7 @@ else:
                 st.markdown(active_user_query)
 
             start_time = time.time()
-            with st.spinner("Searching product catalog & generating answer..."):
+            with st.spinner("Searching products..."):
                 reply, suggestions, confidence = rag_engine.generate_response(
                     user_query=active_user_query,
                     session_id=st.session_state.active_session_id,
@@ -936,7 +832,7 @@ else:
 
             with st.chat_message("assistant"):
                 st.markdown(reply)
-                render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s · AstraDB RAG")
+                render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s")
 
             st.session_state.active_suggestions = suggestions
             st.rerun()
