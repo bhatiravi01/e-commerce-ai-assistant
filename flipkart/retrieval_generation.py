@@ -361,6 +361,7 @@
 #         config={"configurable": {"session_id": "abhishek"}}
 #     )
 #     print("\nAnswer 4 (PII should be redacted before processing):\n", res4.content)
+
 import os
 import re
 import json
@@ -377,10 +378,10 @@ from auto_db import verify_jwt_token, save_chat_message, check_rate_limit
 
 load_dotenv()
 
-CONFIDENCE_THRESHOLD = 0.81  # Calibrated for BAAI/bge-base-en-v1.5 (products ~0.845 vs off-topic ~0.77)
+CONFIDENCE_THRESHOLD = 0.78  # Allows valid ~80% product queries through to LLM
 
 session_memory_store = {}
-low_confidence_streak = {}  # Tracks consecutive < 0.81 queries per session_id
+low_confidence_streak = {}  # Tracks consecutive < 0.78 queries per session_id
 
 
 def get_session_history(session_id: str):
@@ -398,7 +399,7 @@ def sanitize_text(text: str) -> str:
 
 
 def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
-    """Extracts product names, optional image URLs, and builds direct Flipkart links."""
+    """Extracts product names, generates product preview images, and builds direct Flipkart links."""
     if not docs:
         return ""
 
@@ -425,18 +426,19 @@ def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
             f"https://www.flipkart.com/search?q={quote_plus(title)}"
         )
 
-        # Render real product image if saved in AstraDB metadata
+        # Real image URL if present in AstraDB metadata, else Pollinations AI fallback
         img_url = meta.get("image_url") or meta.get("image") or meta.get("img")
+        if not (img_url and str(img_url).startswith("http")):
+            img_url = (
+                f"https://image.pollinations.ai/prompt/"
+                f"{quote_plus(title + ' product photography clean white background')}"
+                f"?width=320&height=240&nologo=true"
+            )
 
-        if img_url and str(img_url).startswith("http"):
-            cards.append(
-                f"![{title}]({img_url})\n"
-                f"**{title}** — [🛒 Buy / View on Flipkart ↗]({flipkart_url})"
-            )
-        else:
-            cards.append(
-                f"- 🛍️ **{title}** — [🛒 View on Flipkart ↗]({flipkart_url})"
-            )
+        cards.append(
+            f"![{title}]({img_url})\n\n"
+            f"**{title}** — [🛒 Buy / View on Flipkart ↗]({flipkart_url})\n"
+        )
 
         if len(cards) >= max_items:
             break
@@ -444,7 +446,7 @@ def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
     if not cards:
         return ""
 
-    return "\n\n---\n### 🛒 Quick Flipkart Links\n" + "\n".join(cards)
+    return "\n\n---\n### 🛒 Quick Flipkart Links & Previews\n\n" + "\n".join(cards)
 
 
 def apply_security_guardrails(user_input: str) -> dict:
@@ -582,7 +584,6 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
             docs = [doc for doc, score in docs_and_scores]
 
             if docs_and_scores:
-                # AstraDB returns cosine similarity (0.0 to 1.0, higher is better)
                 avg_score = sum(float(score) for _, score in docs_and_scores) / len(docs_and_scores)
                 confidence_pct = round(max(0.0, min(100.0, avg_score * 100)), 1)
                 confidence_score = f"{confidence_pct}% Match ({active_model_name})"
@@ -591,7 +592,7 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 confidence_pct = 0.0
                 confidence_score = f"0.0% Match ({active_model_name})"
 
-            # --- Low-Confidence (< 0.81) & 3-Strike Out-of-Domain Fallback ---
+            # --- Low-Confidence (< 0.78) & 3-Strike Out-of-Domain Fallback ---
             if avg_score < CONFIDENCE_THRESHOLD:
                 streak = low_confidence_streak.get(session_id, 0) + 1
                 low_confidence_streak[session_id] = streak
@@ -624,7 +625,7 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)
                 return bot_output, suggestions, confidence_score
 
-            # High confidence (>= 0.81): reset consecutive low-confidence streak
+            # High confidence (>= 0.78): reset consecutive low-confidence streak
             low_confidence_streak[session_id] = 0
 
             SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".

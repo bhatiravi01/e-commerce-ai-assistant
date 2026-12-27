@@ -240,12 +240,22 @@ html, body, [class*="css"], .stApp {
 }
 
 header[data-testid="stHeader"] {
-    background-color: #F7F5FC !important;
+    background-color: transparent !important;
     border-bottom: none !important;
 }
-#MainMenu, footer, [data-testid="stToolbar"] {
+#MainMenu, footer {
     visibility: hidden !important;
-    height: 0px !important;
+}
+/* Keep sidebar reopen (>>) button always visible & styled */
+[data-testid="stExpandSidebarButton"],
+[data-testid="collapsedControl"] {
+    visibility: visible !important;
+    display: flex !important;
+    background: #FFFFFF !important;
+    border: 1.5px solid #E5E0F5 !important;
+    border-radius: 10px !important;
+    color: #6D28D9 !important;
+    box-shadow: 0 4px 12px rgba(109, 40, 217, 0.14) !important;
 }
 
 .block-container {
@@ -516,7 +526,7 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
 
     if "Out of Domain" in content:
         css_class, icon, status = "conf-out", "🔴", "Out of Domain"
-    elif "Low Confidence" in content or (conf_num is not None and conf_num < 81.0):
+    elif "Low Confidence" in content or (conf_num is not None and conf_num < 78.0):
         css_class, icon, status = "conf-low", "🟠", "Low Confidence"
     else:
         css_class, icon, status = "conf-high", "🟢", "High Confidence"
@@ -769,7 +779,7 @@ else:
         c1.metric("Registered Users", total_users, delta="Live")
         c2.metric("Chat Sessions", total_sessions)
         c3.metric("Total Queries", total_queries)
-        c4.metric("Confidence Gate", "81.0% Cutoff")
+        c4.metric("Confidence Gate", "78.0% Cutoff")
 
     # --- USER SHOPPING ASSISTANT VIEW ---
     else:
