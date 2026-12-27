@@ -194,6 +194,8 @@ from flipkart.retrieval_generation import ECommerceRAGEngine
 from auto_db import (
     register_user,
     login_user,
+    send_signup_otp,
+    verify_signup_otp_and_register,
     send_password_reset_otp,
     verify_otp_and_reset_password,
     load_user_chat_history,
@@ -603,21 +605,41 @@ if not st.session_state.authenticated:
 
             elif st.session_state.auth_mode == "Sign Up":
                 st.markdown("### Create Your Account")
-                st.caption("Join AGChatbot for faster product discovery.")
+                st.caption("Verify your email with a 6-digit OTP to register.")
                 new_fname = st.text_input("Full Name", key="reg_fname", placeholder="Enter your full name")
                 new_user = st.text_input("Username", key="reg_user", placeholder="Choose a username")
-                new_email = st.text_input("Email Address", key="reg_email", placeholder="you@example.com")
+                new_email = st.text_input("Email Address", key="reg_email", placeholder="you@gmail.com")
                 new_pass = st.text_input("Password", type="password", key="reg_pass", placeholder="Create a password")
 
-                if st.button("Create Account →", type="primary", use_container_width=True):
-                    if new_fname.strip() and new_user.strip() and new_email.strip() and new_pass.strip():
-                        success, msg = register_user(new_user, new_fname, new_email, new_pass)
+                if st.button("Send Verification OTP", use_container_width=True):
+                    if new_user.strip() and new_email.strip():
+                        ok, msg = send_signup_otp(new_user, new_email)
+                        if ok:
+                            st.success(msg)
+                        else:
+                            st.error(msg)
+                    else:
+                        st.warning("Please enter Username and Email first.")
+
+                signup_otp = st.text_input("Enter 6-Digit OTP", key="reg_otp", placeholder="123456")
+
+                if st.button("Verify & Create Account →", type="primary", use_container_width=True):
+                    if (
+                        new_fname.strip()
+                        and new_user.strip()
+                        and new_email.strip()
+                        and new_pass.strip()
+                        and signup_otp.strip()
+                    ):
+                        success, msg = verify_signup_otp_and_register(
+                            new_user, new_fname, new_email, new_pass, signup_otp
+                        )
                         if success:
                             st.success(msg)
                         else:
                             st.error(msg)
                     else:
-                        st.warning("Please fill in all required fields.")
+                        st.warning("Please fill all fields including the OTP.")
 
             else:  # Reset Password
                 st.markdown("### Forgot Password?")
