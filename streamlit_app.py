@@ -192,14 +192,16 @@ import json
 import sqlite3
 from flipkart.retrieval_generation import ECommerceRAGEngine
 from auto_db import (
-    register_user,
     login_user,
     send_signup_otp,
     verify_signup_otp_and_register,
     send_password_reset_otp,
     verify_otp_and_reset_password,
     load_user_chat_history,
-    get_user_sessions
+    get_user_sessions,
+    calculate_cart_bill,
+    remove_cart_item,
+    clear_cart,
 )
 
 st.set_page_config(
@@ -246,7 +248,6 @@ header[data-testid="stHeader"] {
 #MainMenu, footer {
     visibility: hidden !important;
 }
-/* Keep sidebar reopen (>>) button always visible & styled */
 [data-testid="stExpandSidebarButton"],
 [data-testid="collapsedControl"] {
     visibility: visible !important;
@@ -538,7 +539,7 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
     )
 
 
-# --- AUTHENTICATION PORTAL (SHOPMAX-STYLE CLEAN SPLIT WITH PHOTO) ---
+# --- AUTHENTICATION PORTAL ---
 if not st.session_state.authenticated:
     st.markdown('<div style="height: 18px;"></div>', unsafe_allow_html=True)
 
@@ -550,7 +551,7 @@ if not st.session_state.authenticated:
     <div class="brand-logo">AG<span>Chatbot</span></div>
     <h1 class="auth-hero-title">Welcome <span>Back!</span></h1>
     <p class="auth-hero-sub">
-        Sign in to continue your smart shopping journey. Compare products, read quick reviews, and get instant recommendations.
+        Sign in to continue your smart shopping journey. Compare products, add items to your cart, and generate instant GST bills.
     </p>
     <img class="auth-hero-img"
          src="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=900&q=80"
@@ -558,15 +559,14 @@ if not st.session_state.authenticated:
     <div class="trust-strip">
         <div>Smart Picks</div>
         <div>Fast Compare</div>
-        <div>Review Verdict</div>
-        <div>Saved Chats</div>
+        <div>Live Cart</div>
+        <div>GST Billing</div>
     </div>
 </div>
 """, unsafe_allow_html=True)
 
     with right_col:
         with st.container(border=True):
-            # Clean Pill Switcher (Login / Sign Up)
             m1, m2 = st.columns(2)
             with m1:
                 if st.button(
@@ -715,6 +715,26 @@ else:
                         st.session_state.active_suggestions = []
                         st.rerun()
 
+            st.markdown("---")
+            bill = calculate_cart_bill(st.session_state.username)
+            with st.expander(f"🛒 My Cart ({bill['total_qty']} items · ₹{bill['grand_total']:,.0f})", expanded=False):
+                if not bill["items"]:
+                    st.caption("Cart empty hai. Chat mein bolo: *\"Add realme Buds Q to cart\"*")
+                else:
+                    for item in bill["items"]:
+                        c_name, c_del = st.columns([3, 1])
+                        c_name.markdown(f"**{item['product_name']}**\n\n{item['quantity']} × ₹{item['unit_price']:,.0f}")
+                        if c_del.button("✕", key=f"del_{item['id']}"):
+                            remove_cart_item(st.session_state.username, item["id"])
+                            st.rerun()
+                    st.markdown(f"**Total (incl. 18% GST): ₹{bill['grand_total']:,.2f}**")
+                    if st.button("🧾 Generate Bill", use_container_width=True):
+                        st.session_state.pending_prompt = "Show my cart and total bill"
+                        st.rerun()
+                    if st.button("🗑️ Clear Cart", use_container_width=True):
+                        clear_cart(st.session_state.username)
+                        st.rerun()
+
         st.markdown("---")
         st.markdown(f"""
 <div class="profile-card">
@@ -779,7 +799,7 @@ else:
         c1.metric("Registered Users", total_users, delta="Live")
         c2.metric("Chat Sessions", total_sessions)
         c3.metric("Total Queries", total_queries)
-        c4.metric("Confidence Gate", "76.0% Cutoff")
+        c4.metric("Confidence Gate", "LLM Router + 76%")
 
     # --- USER SHOPPING ASSISTANT VIEW ---
     else:
@@ -787,7 +807,7 @@ else:
 <div class="store-hero">
     <div class="store-badge">Smart AI Shopping</div>
     <h1 class="store-title">Shop Smarter, <span>Buy Better</span></h1>
-    <p class="store-sub">Hi {st.session_state.full_name} — ask about earbuds, phones, laptops, or stationery for instant comparisons and review verdicts.</p>
+    <p class="store-sub">Hi {st.session_state.full_name} — compare products, add items to your cart, and generate instant GST bills.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -826,7 +846,7 @@ else:
                     st.session_state.pending_prompt = clean_sug_text
                     st.rerun()
 
-        input_text = st.chat_input("Search products... (e.g., best earbuds under ₹2,000)")
+        input_text = st.chat_input("Search products or say 'Add realme Buds Q to cart'...")
 
         active_user_query = None
         if st.session_state.pending_prompt:
@@ -840,7 +860,7 @@ else:
                 st.markdown(active_user_query)
 
             start_time = time.time()
-            with st.spinner("Searching products..."):
+            with st.spinner("Processing your request..."):
                 reply, suggestions, confidence = rag_engine.generate_response(
                     user_query=active_user_query,
                     session_id=st.session_state.active_session_id,

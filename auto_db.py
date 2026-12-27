@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DB_NAME = "app_database.db"
-JWT_SECRET = os.getenv("JWT_SECRET", "super_secret_iitp_jwt_key_2026")
+JWT_SECRET = os.getenv("JWT_SECRET", "super_secret_iitp_jwt_key_2026_secure")
 JWT_ALGORITHM = "HS256"
 
 USER_RATE_LIMITS = {}
@@ -93,6 +93,18 @@ def init_db():
     except sqlite3.OperationalError:
         pass
 
+    # Persistent Cart Table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS cart_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            product_name TEXT NOT NULL,
+            unit_price REAL NOT NULL,
+            quantity INTEGER DEFAULT 1,
+            added_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
     conn.commit()
     conn.close()
 
@@ -127,7 +139,6 @@ def _send_email_sync(to_email: str, subject: str, body_html: str) -> tuple[bool,
 
 
 def dispatch_async_email(to_email: str, subject: str, body_html: str) -> tuple[bool, str]:
-    # Synchronous send ensures Streamlit Cloud doesn't kill a daemon thread mid-SMTP
     return _send_email_sync(to_email, subject, body_html)
 
 
@@ -377,3 +388,71 @@ def load_user_chat_history(username, session_id):
         {"role": row[0], "content": row[1], "confidence": row[2]}
         for row in rows
     ]
+
+
+# --- PERSISTENT CART & DETERMINISTIC BILLING FUNCTIONS ---
+
+def add_to_cart(username: str, product_name: str, unit_price: float = 0.0, quantity: int = 1):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    u_clean = username.lower()
+    p_clean = product_name.strip()
+    cursor.execute(
+        "SELECT id, quantity FROM cart_items WHERE username = ? AND LOWER(product_name) = LOWER(?)",
+        (u_clean, p_clean)
+    )
+    row = cursor.fetchone()
+    if row:
+        cursor.execute("UPDATE cart_items SET quantity = ? WHERE id = ?", (row[1] + int(quantity), row[0]))
+    else:
+        cursor.execute(
+            "INSERT INTO cart_items (username, product_name, unit_price, quantity) VALUES (?, ?, ?, ?)",
+            (u_clean, p_clean, float(unit_price), int(quantity))
+        )
+    conn.commit()
+    conn.close()
+
+
+def get_cart_items(username: str):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, product_name, unit_price, quantity FROM cart_items WHERE username = ? ORDER BY added_at DESC",
+        (username.lower(),)
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    return [
+        {"id": r[0], "product_name": r[1], "unit_price": r[2], "quantity": r[3]}
+        for r in rows
+    ]
+
+
+def remove_cart_item(username: str, item_id: int):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM cart_items WHERE id = ? AND username = ?", (item_id, username.lower()))
+    conn.commit()
+    conn.close()
+
+
+def clear_cart(username: str):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM cart_items WHERE username = ?", (username.lower(),))
+    conn.commit()
+    conn.close()
+
+
+def calculate_cart_bill(username: str) -> dict:
+    items = get_cart_items(username)
+    subtotal = sum(item["unit_price"] * item["quantity"] for item in items)
+    gst = round(subtotal * 0.18, 2)
+    grand_total = round(subtotal + gst, 2)
+    return {
+        "items": items,
+        "subtotal": round(subtotal, 2),
+        "gst": gst,
+        "grand_total": grand_total,
+        "total_qty": sum(item["quantity"] for item in items)
+    }
