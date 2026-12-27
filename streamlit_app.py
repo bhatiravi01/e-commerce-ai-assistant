@@ -526,7 +526,7 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
 
     if "Out of Domain" in content:
         css_class, icon, status = "conf-out", "🔴", "Out of Domain"
-    elif "Low Confidence" in content or (conf_num is not None and conf_num < 78.0):
+    elif "Low Confidence" in content or (conf_num is not None and conf_num < 70.0):
         css_class, icon, status = "conf-low", "🟠", "Low Confidence"
     else:
         css_class, icon, status = "conf-high", "🟢", "High Confidence"
@@ -779,7 +779,7 @@ else:
         c1.metric("Registered Users", total_users, delta="Live")
         c2.metric("Chat Sessions", total_sessions)
         c3.metric("Total Queries", total_queries)
-        c4.metric("Confidence Gate", "78.0% Cutoff")
+        c4.metric("Confidence Gate", "70.0% Cutoff")
 
     # --- USER SHOPPING ASSISTANT VIEW ---
     else:
