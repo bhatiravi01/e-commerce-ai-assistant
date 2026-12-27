@@ -365,7 +365,6 @@
 import os
 import re
 import json
-from urllib.parse import quote_plus
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
@@ -396,55 +395,6 @@ def sanitize_text(text: str) -> str:
     text = re.sub(r'<br\s*/?>', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'<[^>]+>', ' ', text)
     return text.strip()
-
-
-def build_product_cards_markdown(docs: list, max_items: int = 3) -> str:
-    """Builds clean product cards with real images (only if present in metadata) and direct Flipkart links."""
-    if not docs:
-        return ""
-
-    seen_titles = set()
-    cards = []
-
-    for d in docs:
-        meta = getattr(d, "metadata", {}) or {}
-        content = sanitize_text(getattr(d, "page_content", ""))
-
-        raw_title = (
-            meta.get("product_name")
-            or meta.get("title")
-            or meta.get("name")
-            or content.split(".")[0][:75]
-        )
-        title = sanitize_text(str(raw_title)).strip(" :-")
-        if not title or title.lower() in seen_titles:
-            continue
-        seen_titles.add(title.lower())
-
-        flipkart_url = meta.get("product_url") or meta.get("url") or (
-            f"https://www.flipkart.com/search?q={quote_plus(title)}"
-        )
-
-        # Only show image if a REAL http URL exists in AstraDB metadata
-        img_url = meta.get("image_url") or meta.get("image") or meta.get("img")
-        if img_url and str(img_url).startswith("http"):
-            cards.append(
-                f"![{title}]({img_url})\n\n"
-                f"**{title}**\n\n"
-                f"[🛒 View on Flipkart ↗]({flipkart_url})\n"
-            )
-        else:
-            cards.append(
-                f"**{title}** — [View on Flipkart ↗]({flipkart_url})\n"
-            )
-
-        if len(cards) >= max_items:
-            break
-
-    if not cards:
-        return ""
-
-    return "\n\n---\n### Quick Flipkart Links\n\n" + "\n\n".join(cards)
 
 
 def apply_security_guardrails(user_input: str) -> dict:
@@ -546,10 +496,10 @@ class ECommerceRAGEngine:
         )
 
         if is_general_greeting:
-            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant. 
+            SYSTEM_PROMPT = f"""You are the AGChatbot Shopping Assistant.
 YOUR NAME IS NOT {user_display_name}. {user_display_name} IS THE USER/CUSTOMER.
-Always greet the customer as "Hi {user_display_name}!" 
-Be warm and ask how you can help them find smartphones, stationeries, notebooks, laptops, clothing, or any product specs today."""
+Always greet the customer as "Hi {user_display_name}!"
+Be warm, concise, and ask how you can help them find smartphones, laptops, earbuds, stationery, or any product specs today."""
 
             prompt = ChatPromptTemplate.from_messages([
                 ("system", SYSTEM_PROMPT),
@@ -626,11 +576,17 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
             # High confidence (>= 0.70): reset consecutive low-confidence streak
             low_confidence_streak[session_id] = 0
 
-            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
-Guidelines:
-1. NEVER claim your name is {user_display_name}. Greet them naturally if needed ("Hi {user_display_name}!").
-2. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for based on the CONTEXT below.
-3. FORMATTING RULE: Output neat Markdown bullet points for features under each product, OR a clean table without broken lines or html tags (<br>). Ensure user review highlights stay inside single table cells.
+            SYSTEM_PROMPT = f"""You are the AGChatbot Smart Shopping Assistant serving "{user_display_name}".
+
+Strict Formatting & Quality Rules:
+1. NEVER claim your name is {user_display_name}. Greet naturally if appropriate.
+2. NEVER generate image links, Markdown images, or external URLs.
+3. Present recommendations in a clean, engaging, easy-to-scan layout:
+   - Start with a crisp 1-line summary.
+   - For each top product (up to 3), use a clear bold heading (e.g., **1. Product Name**) followed by concise bullets for **Key Highlights**, **Customer Sentiment**, and **Best For**.
+   - When comparing 2+ products, include a neat Markdown comparison table (no `<br>` or raw HTML tags).
+   - End with a short **Quick Verdict** line telling the user which option is the best pick.
+4. Stay strictly grounded in the CONTEXT below—never invent fake prices or specs.
 
 CONTEXT:
 {{context}}"""
@@ -670,7 +626,6 @@ CONTEXT:
                 config={"configurable": {"session_id": session_id}}
             )
             bot_output = sanitize_text(response.content)
-            bot_output += build_product_cards_markdown(docs, max_items=3)
             suggestions = generate_llm_dynamic_suggestions(selected_llm, clean_text, context_str)
 
         save_chat_message(username, session_id, "user", user_query)
