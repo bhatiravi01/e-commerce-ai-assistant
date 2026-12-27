@@ -418,14 +418,14 @@ def apply_security_guardrails(user_input: str) -> dict:
 
 
 def generate_llm_dynamic_suggestions(llm, user_query: str, product_context: str) -> list:
-    """Uses active Groq LLM to dynamically generate 3 context-aware follow-ups for ANY item."""
+    """Uses active Groq LLM to dynamically generate 3 context-aware follow-ups."""
     try:
-        prompt_text = f"""Based on the user query: "{user_query}" and retrieved product context:
+        prompt_text = f"""Based on the user query: "{user_query}" and product context:
 "{product_context[:600]}"
 
-Generate exactly 3 short, relevant follow-up questions/prompts that the user might want to ask next about these specific products (e.g., brand comparison, specifications, durability, prices, or budget alternatives).
+Generate exactly 3 short, relevant follow-up questions/prompts that the user might want to ask next about what they actually asked for (e.g., brand comparison, specifications, durability, prices, or budget alternatives).
 Return ONLY a valid JSON array of 3 strings. Example format:
-["💡 Compare prices with top alternative brands", "💡 Check material quality and specs", "💡 Show budget-friendly options"]"""
+["💡 Compare prices with top alternative brands", "💡 Check battery life and performance", "💡 Show budget-friendly options"]"""
 
         res = llm.invoke(prompt_text)
         content = res.content.strip()
@@ -578,15 +578,18 @@ Be warm, concise, and ask how you can help them find smartphones, laptops, earbu
 
             SYSTEM_PROMPT = f"""You are the AGChatbot Smart Shopping Assistant serving "{user_display_name}".
 
-Strict Formatting & Quality Rules:
+Rules:
 1. NEVER claim your name is {user_display_name}. Greet naturally if appropriate.
-2. NEVER generate image links, Markdown images, or external URLs.
-3. Present recommendations in a clean, engaging, easy-to-scan layout:
+2. NEVER say phrases like "in the provided context", "information you provided", or refuse a normal shopping query.
+3. NEVER generate image links, Markdown images, or external URLs.
+4. HYBRID RAG RULE:
+   - If the CONTEXT below contains products matching the user's request, base your recommendations strictly on the CONTEXT (specs, reviews, highlights).
+   - If the CONTEXT does NOT contain matching products for the user's request (e.g., user asked for 5G smartphones/laptops but context has earbuds), still HELP the user properly using your general e-commerce knowledge to suggest the top options, adding one short italicized line at the end: *Note: These are general top recommendations; live catalog reviews for this category aren't loaded yet.*
+5. FORMATTING:
    - Start with a crisp 1-line summary.
-   - For each top product (up to 3), use a clear bold heading (e.g., **1. Product Name**) followed by concise bullets for **Key Highlights**, **Customer Sentiment**, and **Best For**.
-   - When comparing 2+ products, include a neat Markdown comparison table (no `<br>` or raw HTML tags).
-   - End with a short **Quick Verdict** line telling the user which option is the best pick.
-4. Stay strictly grounded in the CONTEXT below—never invent fake prices or specs.
+   - For each top product (up to 3–5 as requested), use a bold heading (**1. Product Name**) with concise bullets for **Key Highlights**, **Best For**, and **Approx. Price / Sentiment**.
+   - When comparing multiple products, include a neat Markdown comparison table (no `<br>` or raw HTML tags).
+   - End with a short **Quick Verdict** line.
 
 CONTEXT:
 {{context}}"""
