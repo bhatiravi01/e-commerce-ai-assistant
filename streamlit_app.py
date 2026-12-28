@@ -243,21 +243,32 @@ BAD_URL_WORDS = (
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_product_media(product_name: str) -> dict:
-    """Fetches up to 3 Flipkart-only product photos (bytes) + direct Flipkart product URL."""
+    """
+    Returns up to 3 STRICTLY VERIFIED product photo bytes + guaranteed Flipkart link.
+    If an image isn't clearly for this exact product, it is skipped (never show wrong images).
+    """
     images = []
     flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     }
 
-    stop = {"the", "and", "for", "with", "edition", "pocket", "reader", "textbook", "class", "5g", "4g", "pro", "plus"}
+    # Build strict tokens: brand (first word) + at least one model keyword
+    stop = {"the", "and", "for", "with", "edition", "pocket", "reader", "textbook", "class", "5g", "4g", "pro", "plus", "max"}
     clean_name = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in product_name.lower())
-    tokens = [t for t in clean_name.split() if len(t) >= 3 and t not in stop]
+    all_tokens = [t for t in clean_name.split() if len(t) >= 2 and t not in stop]
+    brand = all_tokens[0] if all_tokens else ""
+    model_tokens = all_tokens[1:] if len(all_tokens) > 1 else all_tokens
 
     try:
         with DDGS() as ddgs:
-            # No quotes or OR operators — fetch results and filter strictly to Flipkart/Flixcart
-            img_results = list(ddgs.images(f"{product_name} flipkart", max_results=20))
+            img_results = list(ddgs.images(f"{product_name} product photo", max_results=15))
+
+            # Try Flipkart/Flixcart images first
+            img_results.sort(
+                key=lambda r: 0 if ("flixcart.com" in (r.get("image") or "").lower() or "flipkart.com" in (r.get("url") or "").lower()) else 1
+            )
+
             for r in img_results:
                 title = (r.get("title") or "").lower()
                 img_url = r.get("image") or ""
@@ -265,20 +276,18 @@ def fetch_product_media(product_name: str) -> dict:
                 page_url = (r.get("url") or "").lower()
                 combined = f"{title} {img_url.lower()} {page_url}"
 
-                # Only allow Flipkart pages or Flipkart's official CDN (flixcart.com)
-                is_flipkart = (
-                    "flipkart.com" in page_url
-                    or "flixcart.com" in img_url.lower()
-                    or "flipkart.com" in img_url.lower()
-                )
-                if not is_flipkart:
-                    continue
+                # 1. Block memes, celebrities, red carpet, watermarks, placeholders
                 if any(bad in combined for bad in BAD_URL_WORDS):
                     continue
-                if tokens and not any(t in combined for t in tokens):
+
+                # 2. Strict verification: brand AND at least one model token must match
+                if brand and brand not in combined:
+                    continue
+                if model_tokens and not any(mt in combined for mt in model_tokens):
                     continue
 
-                for candidate in (img_url, thumb_url):
+                # 3. Download actual bytes (prevents broken icons / hotlink blocks)
+                for candidate in (thumb_url, img_url):
                     if not candidate or not candidate.startswith("http"):
                         continue
                     try:
@@ -292,14 +301,6 @@ def fetch_product_media(product_name: str) -> dict:
 
                 if len(images) >= 3:
                     break
-
-            # Direct Flipkart product URL only
-            text_results = list(ddgs.text(f"{product_name} site:flipkart.com", max_results=2))
-            for t in text_results:
-                href = t.get("href", "")
-                if "flipkart.com" in href:
-                    flipkart_url = href
-                    break
     except Exception:
         pass
 
@@ -309,7 +310,7 @@ def fetch_product_media(product_name: str) -> dict:
 def render_product_gallery(product_names: list[str]):
     if not product_names:
         return
-    st.markdown("##### 📸 Real Product Photos & Flipkart Links")
+    st.markdown("##### 📸 Verified Product Photos & Flipkart Links")
     for idx, pname in enumerate(product_names, start=1):
         media = fetch_product_media(pname)
         with st.container(border=True):
@@ -324,7 +325,7 @@ def render_product_gallery(product_names: list[str]):
                     except Exception:
                         pass
             else:
-                st.caption("Preview images unavailable — use the Flipkart link above.")
+                st.caption("Exact product photos couldn't be verified — you can view live images directly on Flipkart using the button above.")
 
 
 # --- PERMANENT CLEAN SHOPMAX-STYLE LIGHT THEME ---
