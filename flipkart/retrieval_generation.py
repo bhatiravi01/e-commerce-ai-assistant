@@ -386,6 +386,9 @@ low_confidence_streak = {}  # Tracks consecutive off-topic / < 0.81 queries per 
 def get_session_history(session_id: str):
     if session_id not in session_memory_store:
         session_memory_store[session_id] = ChatMessageHistory()
+    # Keep only the last 4 messages (2 turns) so follow-ups stay fast and never overflow Groq tokens
+    if len(session_memory_store[session_id].messages) > 4:
+        session_memory_store[session_id].messages = session_memory_store[session_id].messages[-4:]
     return session_memory_store[session_id]
 
 

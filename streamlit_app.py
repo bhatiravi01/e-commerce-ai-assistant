@@ -602,16 +602,55 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     border-color: #DDD6FE !important;
 }
 
-/* Bottom Chat Input */
+/* Bottom Chat Input — Gemini-style Clean Floating Pill */
 [data-testid="stBottom"] {
-    background: #F7F5FC !important;
-    border-top: 1px solid #E7E2F7 !important;
+    background: linear-gradient(180deg, rgba(247,245,252,0) 0%, #F7F5FC 35%) !important;
+    border-top: none !important;
+    padding-bottom: 18px !important;
+}
+[data-testid="stBottom"] > div {
+    background: transparent !important;
+}
+[data-testid="stChatInput"] {
+    background: #FFFFFF !important;
+    border: 1.5px solid #E5E0F5 !important;
+    border-radius: 28px !important;
+    padding: 6px 10px 6px 18px !important;
+    box-shadow: 0 8px 28px rgba(109, 40, 217, 0.10) !important;
+    transition: all 0.2s ease !important;
+}
+[data-testid="stChatInput"]:focus-within {
+    border-color: #6D28D9 !important;
+    box-shadow: 0 10px 32px rgba(109, 40, 217, 0.18) !important;
+}
+[data-testid="stChatInput"] > div,
+.stChatInput [data-baseweb="textarea"],
+.stChatInput [data-baseweb="base-input"] {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
 }
 .stChatInput textarea {
-    background-color: #FFFFFF !important;
+    background: transparent !important;
     color: #171429 !important;
-    border: 1.5px solid #E5E0F5 !important;
-    border-radius: 12px !important;
+    border: none !important;
+    box-shadow: none !important;
+    font-size: 0.96rem !important;
+    padding: 10px 4px !important;
+}
+[data-testid="stChatInputSubmitButton"] {
+    background: #6D28D9 !important;
+    color: #FFFFFF !important;
+    border-radius: 50% !important;
+    width: 38px !important;
+    height: 38px !important;
+    margin-right: 4px !important;
+    border: none !important;
+    transition: transform 0.15s ease, background 0.15s ease !important;
+}
+[data-testid="stChatInputSubmitButton"]:hover {
+    background: #5B21B6 !important;
+    transform: scale(1.05) !important;
 }
 
 /* Metrics */
@@ -998,9 +1037,10 @@ else:
             st.markdown("##### Suggested Next Questions")
             cols = st.columns(len(st.session_state.active_suggestions))
             for idx, sug in enumerate(st.session_state.active_suggestions):
-                clean_sug_text = sug.replace("💡 ", "")
-                if cols[idx].button(sug, key=f"sug_{idx}", use_container_width=True):
+                clean_sug_text = sug.replace("💡 ", "").strip()
+                if cols[idx].button(sug, key=f"sug_{len(history)}_{idx}", use_container_width=True):
                     st.session_state.pending_prompt = clean_sug_text
+                    st.session_state.active_suggestions = []
                     st.rerun()
 
         input_text = st.chat_input("Search products... (e.g., best earbuds under ₹2,000)")
@@ -1017,18 +1057,21 @@ else:
                 st.markdown(active_user_query)
 
             start_time = time.time()
-            with st.spinner("Searching products & fetching photos..."):
-                reply, suggestions, confidence, product_names = rag_engine.generate_response(
-                    user_query=active_user_query,
-                    session_id=st.session_state.active_session_id,
-                    jwt_token=st.session_state.jwt_token
-                )
-            elapsed_time = round(time.time() - start_time, 2)
+            try:
+                with st.spinner("Searching products & fetching photos..."):
+                    reply, suggestions, confidence, product_names = rag_engine.generate_response(
+                        user_query=active_user_query,
+                        session_id=st.session_state.active_session_id,
+                        jwt_token=st.session_state.jwt_token
+                    )
+                elapsed_time = round(time.time() - start_time, 2)
 
-            with st.chat_message("assistant"):
-                st.markdown(reply)
-                render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s")
+                with st.chat_message("assistant"):
+                    st.markdown(reply)
+                    render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s")
 
-            st.session_state.active_suggestions = suggestions
-            st.session_state.last_products = product_names
-            st.rerun()
+                st.session_state.active_suggestions = suggestions
+                st.session_state.last_products = product_names
+                st.rerun()
+            except Exception as e:
+                st.error(f"Error generating response: {e}")
