@@ -184,6 +184,7 @@
 #   st.markdown("This chatbot helps you find products on Flipkart. Ask about:")
 #   st.markdown("- Product recommendations")
 #   st.markdown("- Product features")
+
 import streamlit as st
 import uuid
 import time
@@ -242,36 +243,42 @@ BAD_URL_WORDS = (
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_product_media(product_name: str) -> dict:
-    """Fetches up to 3 relevant product photos (bytes) with strict filtering + Flipkart URL."""
+    """Fetches up to 3 Flipkart-only product photos (bytes) + direct Flipkart product URL."""
     images = []
     flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     }
 
-    # Build clean matching tokens from product name
     stop = {"the", "and", "for", "with", "edition", "pocket", "reader", "textbook", "class", "5g", "4g", "pro", "plus"}
     clean_name = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in product_name.lower())
     tokens = [t for t in clean_name.split() if len(t) >= 3 and t not in stop]
 
     try:
         with DDGS() as ddgs:
-            img_results = list(ddgs.images(f'"{product_name}" buy flipkart OR amazon', max_results=12))
+            # No quotes or OR operators — fetch results and filter strictly to Flipkart/Flixcart
+            img_results = list(ddgs.images(f"{product_name} flipkart", max_results=20))
             for r in img_results:
                 title = (r.get("title") or "").lower()
                 img_url = r.get("image") or ""
                 thumb_url = r.get("thumbnail") or ""
-                combined = f"{title} {img_url.lower()}"
+                page_url = (r.get("url") or "").lower()
+                combined = f"{title} {img_url.lower()} {page_url}"
 
-                # Block memes, celebrities, red carpet, watermarks, placeholders
+                # Only allow Flipkart pages or Flipkart's official CDN (flixcart.com)
+                is_flipkart = (
+                    "flipkart.com" in page_url
+                    or "flixcart.com" in img_url.lower()
+                    or "flipkart.com" in img_url.lower()
+                )
+                if not is_flipkart:
+                    continue
                 if any(bad in combined for bad in BAD_URL_WORDS):
                     continue
-
-                # Strict relevance: at least 1 key token from product name must appear in title/url
                 if tokens and not any(t in combined for t in tokens):
                     continue
 
-                for candidate in (thumb_url, img_url):
+                for candidate in (img_url, thumb_url):
                     if not candidate or not candidate.startswith("http"):
                         continue
                     try:
@@ -286,6 +293,7 @@ def fetch_product_media(product_name: str) -> dict:
                 if len(images) >= 3:
                     break
 
+            # Direct Flipkart product URL only
             text_results = list(ddgs.text(f"{product_name} site:flipkart.com", max_results=2))
             for t in text_results:
                 href = t.get("href", "")
