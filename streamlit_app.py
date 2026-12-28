@@ -193,6 +193,7 @@ import time
 import json
 import sqlite3
 import requests
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote_plus
 from ddgs import DDGS
 
@@ -243,6 +244,16 @@ BAD_URL_WORDS = (
 )
 
 
+def _download_image(url: str, headers: dict):
+    try:
+        resp = requests.get(url, timeout=2.5, headers=headers)
+        if resp.status_code == 200 and "image" in resp.headers.get("Content-Type", "") and len(resp.content) > 4000:
+            return resp.content
+    except Exception:
+        return None
+    return None
+
+
 def get_requested_image_count(user_text: str, default: int = 5) -> int:
     low = (user_text or "").lower()
     m = re.search(r'(\d+)\s*(?:images?|photos?|pics?|pictures?)', low)
@@ -257,7 +268,7 @@ def get_requested_image_count(user_text: str, default: int = 5) -> int:
 def fetch_product_media(product_name: str, max_images: int = 5) -> dict:
     """
     Uses Serper.dev (Google Images) when SERPER_API_KEY is set for accurate
-    Flipkart-verified photos & links. Falls back to strict model-number matching with ddgs.
+    Flipkart-verified photos & links, downloading in parallel. Falls back to strict ddgs matching.
     """
     images = []
     flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
@@ -282,24 +293,23 @@ def fetch_product_media(product_name: str, max_images: int = 5) -> dict:
                 timeout=5
             )
             data = res.json() if res.status_code == 200 else {}
+            candidate_urls = []
             for item in data.get("images", []):
                 img_url = item.get("imageUrl") or ""
                 link = item.get("link") or ""
                 title = (item.get("title") or "").lower()
                 if "flipkart.com" in link and "flipkart.com/search" not in link:
                     flipkart_url = link
-                if not img_url.startswith("http"):
-                    continue
-                if any(bad in f"{title} {img_url.lower()}" for bad in BAD_URL_WORDS):
-                    continue
-                try:
-                    resp = requests.get(img_url, timeout=3, headers=headers)
-                    if resp.status_code == 200 and "image" in resp.headers.get("Content-Type", "") and len(resp.content) > 4000:
-                        images.append(resp.content)
-                except Exception:
-                    continue
-                if len(images) >= max_images:
-                    break
+                if img_url.startswith("http") and not any(bad in f"{title} {img_url.lower()}" for bad in BAD_URL_WORDS):
+                    candidate_urls.append(img_url)
+
+            if candidate_urls:
+                with ThreadPoolExecutor(max_workers=5) as ex:
+                    for img_bytes in ex.map(lambda u: _download_image(u, headers), candidate_urls):
+                        if img_bytes:
+                            images.append(img_bytes)
+                        if len(images) >= max_images:
+                            break
             if images:
                 return {"images": images, "flipkart_url": flipkart_url}
         except Exception:
@@ -322,6 +332,7 @@ def fetch_product_media(product_name: str, max_images: int = 5) -> dict:
                 key=lambda r: 0 if ("flixcart.com" in (r.get("image") or "").lower() or "flipkart.com" in (r.get("url") or "").lower()) else 1
             )
 
+            candidate_urls = []
             for r in img_results:
                 title = (r.get("title") or "").lower()
                 img_url = r.get("image") or ""
@@ -333,24 +344,21 @@ def fetch_product_media(product_name: str, max_images: int = 5) -> dict:
                     continue
                 if brand and brand not in combined:
                     continue
-                # STRICT: ALL specific model tokens (e.g. "m54") must appear
                 if model_tokens and not all(mt in combined for mt in model_tokens):
                     continue
 
-                for candidate in (thumb_url, img_url):
-                    if not candidate or not candidate.startswith("http"):
-                        continue
-                    try:
-                        resp = requests.get(candidate, timeout=3, headers=headers)
-                        ctype = resp.headers.get("Content-Type", "")
-                        if resp.status_code == 200 and "image" in ctype and len(resp.content) > 4000:
-                            images.append(resp.content)
-                            break
-                    except Exception:
-                        continue
+                if thumb_url.startswith("http"):
+                    candidate_urls.append(thumb_url)
+                elif img_url.startswith("http"):
+                    candidate_urls.append(img_url)
 
-                if len(images) >= max_images:
-                    break
+            if candidate_urls:
+                with ThreadPoolExecutor(max_workers=5) as ex:
+                    for img_bytes in ex.map(lambda u: _download_image(u, headers), candidate_urls):
+                        if img_bytes:
+                            images.append(img_bytes)
+                        if len(images) >= max_images:
+                            break
     except Exception:
         pass
 
@@ -654,6 +662,11 @@ def load_engine():
 rag_engine = load_engine()
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_extract_products(assistant_text: str) -> list[str]:
+    return extract_recommended_products(rag_engine.fast_llm, assistant_text)
+
+
 def logout():
     st.session_state.authenticated = False
     st.session_state.jwt_token = None
@@ -864,8 +877,8 @@ else:
                         st.session_state.last_products = []
                         sess_hist = load_user_chat_history(st.session_state.username, s_id)
                         last_asst = next((m["content"] for m in reversed(sess_hist) if m["role"] == "assistant"), "")
-                        if last_asst and "Low Confidence" not in last_asst and "Out of Domain" not in last_asst:
-                            st.session_state.last_products = extract_recommended_products(rag_engine.fast_llm, last_asst)
+                        if last_asst and "Low Confidence" not in last_asst and "Out of Domain" not in last_asst and "rate limit" not in last_asst.lower():
+                            st.session_state.last_products = cached_extract_products(last_asst)
                         st.rerun()
 
         st.markdown("---")
@@ -970,11 +983,11 @@ else:
                 if msg["role"] == "assistant":
                     render_confidence_badge(msg["content"], msg.get("confidence"))
 
-        # Restore product photos automatically when viewing chat history
+        # Restore product photos automatically when viewing chat history (cached — no extra Groq call on reruns)
         if not st.session_state.last_products and history:
             last_asst_msg = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
-            if last_asst_msg and "Low Confidence" not in last_asst_msg and "Out of Domain" not in last_asst_msg:
-                st.session_state.last_products = extract_recommended_products(rag_engine.fast_llm, last_asst_msg)
+            if last_asst_msg and "Low Confidence" not in last_asst_msg and "Out of Domain" not in last_asst_msg and "rate limit" not in last_asst_msg.lower():
+                st.session_state.last_products = cached_extract_products(last_asst_msg)
 
         last_user_msg = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
         img_limit = get_requested_image_count(last_user_msg, default=5)

@@ -613,11 +613,22 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 history_messages_key="chat_history"
             )
 
-            response = chain_with_history.invoke(
-                {"input": clean_text},
-                config={"configurable": {"session_id": session_id}}
-            )
-            bot_output = response.content
+            try:
+                response = chain_with_history.invoke(
+                    {"input": clean_text},
+                    config={"configurable": {"session_id": session_id}}
+                )
+                bot_output = response.content
+            except Exception as e:
+                if "rate_limit" in str(e).lower() or "429" in str(e):
+                    return (
+                        "⏳ **Groq API rate limit hit.** Please wait 15–30 seconds and try again.",
+                        ["💡 Retry this query", "💡 Try a shorter question"],
+                        "Rate-Limited",
+                        []
+                    )
+                raise e
+
             suggestions = [
                 "💡 Show trending deals today",
                 "💡 Recommend stationeries & office supplies",
@@ -688,13 +699,41 @@ CONTEXT:
                 history_messages_key="chat_history"
             )
 
-            response = chain_with_history.invoke(
-                {"input": clean_text},
-                config={"configurable": {"session_id": session_id}}
-            )
+            try:
+                response = chain_with_history.invoke(
+                    {"input": clean_text},
+                    config={"configurable": {"session_id": session_id}}
+                )
+            except Exception as e:
+                if "rate_limit" in str(e).lower() or "429" in str(e):
+                    # Automatic fallback to fast_llm if deep_llm hits Groq TPM limit
+                    fallback_chain = RunnableLambda(format_context) | prompt | self.fast_llm
+                    fallback_with_history = RunnableWithMessageHistory(
+                        fallback_chain,
+                        get_session_history,
+                        input_messages_key="input",
+                        history_messages_key="chat_history"
+                    )
+                    try:
+                        response = fallback_with_history.invoke(
+                            {"input": clean_text},
+                            config={"configurable": {"session_id": session_id}}
+                        )
+                        active_model_name = "GPT-OSS-20B (Fallback)"
+                        confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
+                    except Exception:
+                        return (
+                            "⏳ **Groq API rate limit hit.** Please wait 15–30 seconds and try again.",
+                            ["💡 Retry this query", "💡 Try a shorter question"],
+                            "Rate-Limited",
+                            []
+                        )
+                else:
+                    raise e
+
             bot_output = sanitize_text(response.content)
             product_names = extract_recommended_products(self.fast_llm, bot_output)
-            suggestions = generate_llm_dynamic_suggestions(selected_llm, clean_text, context_str)
+            suggestions = generate_llm_dynamic_suggestions(self.fast_llm, clean_text, context_str)
 
         save_chat_message(username, session_id, "user", user_query)
         save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)
