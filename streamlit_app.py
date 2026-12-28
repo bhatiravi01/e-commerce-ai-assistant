@@ -374,7 +374,7 @@ def render_product_gallery(product_names: list[str], max_images: int = 5):
         with st.container(border=True):
             h_col, l_col = st.columns([3, 1])
             h_col.markdown(f"**{idx}. {pname}**")
-            l_col.link_button("View on Flipkart ↗", media["flipkart_url"], use_container_width=True)
+            l_col.link_button("View on Flipkart ↗", media["flipkart_url"], width="stretch")
             if media["images"]:
                 imgs = media["images"]
                 for i in range(0, len(imgs), 5):
@@ -382,7 +382,7 @@ def render_product_gallery(product_names: list[str], max_images: int = 5):
                     cols = st.columns(len(chunk))
                     for c, img_bytes in zip(cols, chunk):
                         try:
-                            c.image(img_bytes, use_container_width=True)
+                            c.image(img_bytes, width="stretch")
                         except Exception:
                             pass
             else:
@@ -779,7 +779,7 @@ if not st.session_state.authenticated:
                 if st.button(
                     "Login",
                     type="primary" if st.session_state.auth_mode == "Login" else "secondary",
-                    use_container_width=True
+                    width="stretch"
                 ):
                     st.session_state.auth_mode = "Login"
                     st.rerun()
@@ -787,7 +787,7 @@ if not st.session_state.authenticated:
                 if st.button(
                     "Sign Up",
                     type="primary" if st.session_state.auth_mode == "Sign Up" else "secondary",
-                    use_container_width=True
+                    width="stretch"
                 ):
                     st.session_state.auth_mode = "Sign Up"
                     st.rerun()
@@ -800,7 +800,7 @@ if not st.session_state.authenticated:
                 username_in = st.text_input("Username", key="login_user", placeholder="Enter your username")
                 password_in = st.text_input("Password", type="password", key="login_pass", placeholder="Enter your password")
 
-                if st.button("Sign In →", type="primary", use_container_width=True):
+                if st.button("Sign In →", type="primary", width="stretch"):
                     if username_in.strip() and password_in.strip():
                         success, res, full_name = login_user(username_in, password_in)
                         if success:
@@ -816,7 +816,7 @@ if not st.session_state.authenticated:
                         st.warning("Please enter both Username and Password.")
 
                 st.markdown('<div style="height: 6px;"></div>', unsafe_allow_html=True)
-                if st.button("Forgot Password?", use_container_width=True):
+                if st.button("Forgot Password?", width="stretch"):
                     st.session_state.auth_mode = "Reset"
                     st.rerun()
 
@@ -828,7 +828,7 @@ if not st.session_state.authenticated:
                 new_email = st.text_input("Email Address", key="reg_email", placeholder="you@gmail.com")
                 new_pass = st.text_input("Password", type="password", key="reg_pass", placeholder="Create a password")
 
-                if st.button("Send Verification OTP", use_container_width=True):
+                if st.button("Send Verification OTP", width="stretch"):
                     if new_user.strip() and new_email.strip():
                         ok, msg = send_signup_otp(new_user, new_email)
                         if ok:
@@ -840,7 +840,7 @@ if not st.session_state.authenticated:
 
                 signup_otp = st.text_input("Enter 6-Digit OTP", key="reg_otp", placeholder="123456")
 
-                if st.button("Verify & Create Account →", type="primary", use_container_width=True):
+                if st.button("Verify & Create Account →", type="primary", width="stretch"):
                     if all(x.strip() for x in (new_fname, new_user, new_email, new_pass, signup_otp)):
                         ok, msg = verify_signup_otp_and_register(new_user, new_fname, new_email, new_pass, signup_otp)
                         if ok:
@@ -854,7 +854,7 @@ if not st.session_state.authenticated:
                 st.markdown("### Forgot Password?")
                 st.caption("Verify your registered email with a 6-digit OTP.")
                 reset_email = st.text_input("Registered Email", key="rst_email", placeholder="you@example.com")
-                if st.button("Send OTP", use_container_width=True):
+                if st.button("Send OTP", width="stretch"):
                     if reset_email.strip():
                         success, msg = send_password_reset_otp(reset_email)
                         if success:
@@ -867,7 +867,7 @@ if not st.session_state.authenticated:
                 input_otp = st.text_input("6-Digit OTP", key="rst_otp", placeholder="Enter OTP")
                 new_password = st.text_input("New Password", type="password", key="rst_newpass", placeholder="Enter new password")
 
-                if st.button("Update Password", type="primary", use_container_width=True):
+                if st.button("Update Password", type="primary", width="stretch"):
                     if reset_email.strip() and input_otp.strip() and new_password.strip():
                         success, msg = verify_otp_and_reset_password(reset_email, input_otp, new_password)
                         if success:
@@ -877,7 +877,7 @@ if not st.session_state.authenticated:
                     else:
                         st.warning("Please fill OTP and new password.")
 
-                if st.button("← Back to Login", use_container_width=True):
+                if st.button("← Back to Login", width="stretch"):
                     st.session_state.auth_mode = "Login"
                     st.rerun()
 
@@ -893,7 +893,7 @@ else:
             view_mode = "Shopping Assistant"
 
         if view_mode == "Shopping Assistant":
-            if st.button("+ New Chat", use_container_width=True, type="primary"):
+            if st.button("+ New Chat", width="stretch", type="primary"):
                 st.session_state.active_session_id = f"session_{str(uuid.uuid4())[:6]}"
                 st.session_state.active_suggestions = []
                 st.session_state.last_products = []
@@ -910,7 +910,7 @@ else:
                     display_title = raw_title if len(raw_title) > 3 else "Product Inquiry"
                     short_title = f"{display_title[:20]}..." if len(display_title) > 20 else display_title
                     prefix = "● " if s_id == st.session_state.active_session_id else ""
-                    if st.button(f"{prefix}{short_title}", key=s_id, use_container_width=True):
+                    if st.button(f"{prefix}{short_title}", key=s_id, width="stretch"):
                         st.session_state.active_session_id = s_id
                         st.session_state.active_suggestions = []
                         st.session_state.last_products = []
@@ -940,7 +940,7 @@ else:
                     data=export_text,
                     file_name=f"{st.session_state.active_session_id}_transcript.txt",
                     mime="text/plain",
-                    use_container_width=True
+                    width="stretch"
                 )
 
                 json_export = json.dumps({
@@ -954,10 +954,10 @@ else:
                     data=json_export,
                     file_name=f"{st.session_state.active_session_id}_audit.json",
                     mime="application/json",
-                    use_container_width=True
+                    width="stretch"
                 )
 
-        if st.button("Log Out", use_container_width=True):
+        if st.button("Log Out", width="stretch"):
             logout()
 
     # --- ADMIN TELEMETRY VIEW ---
@@ -1001,16 +1001,16 @@ else:
         if not history:
             st.markdown("##### Browse Popular Categories")
             q1, q2, q3, q4 = st.columns(4)
-            if q1.button("Smartphones\nUnder ₹20,000", use_container_width=True):
+            if q1.button("Smartphones\nUnder ₹20,000", width="stretch"):
                 st.session_state.pending_prompt = "Show top rated 5G smartphones under ₹20,000 with good battery life"
                 st.rerun()
-            if q2.button("Laptops\nFor Students", use_container_width=True):
+            if q2.button("Laptops\nFor Students", width="stretch"):
                 st.session_state.pending_prompt = "Recommend lightweight laptops for students with 16GB RAM"
                 st.rerun()
-            if q3.button("Earbuds\nWith ANC", use_container_width=True):
+            if q3.button("Earbuds\nWith ANC", width="stretch"):
                 st.session_state.pending_prompt = "Show best wireless earbuds with Noise Cancellation under ₹3,000"
                 st.rerun()
-            if q4.button("Stationery\n& Notebooks", use_container_width=True):
+            if q4.button("Stationery\n& Notebooks", width="stretch"):
                 st.session_state.pending_prompt = "Show top rated notebooks and pens for university note-taking"
                 st.rerun()
 
@@ -1022,10 +1022,10 @@ else:
                 if msg["role"] == "assistant":
                     render_confidence_badge(msg["content"], msg.get("confidence"))
 
-        # Restore product photos automatically when viewing chat history (regex + cached, 0 Groq calls)
+        # Restore product photos automatically when viewing chat history (cached — no extra Groq call on reruns)
         if not st.session_state.last_products and history:
             last_asst_msg = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
-            if last_asst_msg and "Out of Domain" not in last_asst_msg and "rate limit" not in last_asst_msg.lower():
+            if last_asst_msg and "Low Confidence" not in last_asst_msg and "Out of Domain" not in last_asst_msg and "rate limit" not in last_asst_msg.lower():
                 st.session_state.last_products = cached_extract_products(last_asst_msg)
 
         last_user_msg = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
@@ -1038,7 +1038,7 @@ else:
             cols = st.columns(len(st.session_state.active_suggestions))
             for idx, sug in enumerate(st.session_state.active_suggestions):
                 clean_sug_text = sug.replace("💡 ", "").strip()
-                if cols[idx].button(sug, key=f"sug_{len(history)}_{idx}", use_container_width=True):
+                if cols[idx].button(sug, key=f"sug_{len(history)}_{idx}", width="stretch"):
                     st.session_state.pending_prompt = clean_sug_text
                     st.session_state.active_suggestions = []
                     st.rerun()
@@ -1053,6 +1053,7 @@ else:
             active_user_query = input_text
 
         if active_user_query:
+            st.session_state.last_products = []
             with st.chat_message("user"):
                 st.markdown(active_user_query)
 
@@ -1071,7 +1072,7 @@ else:
                     render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s")
 
                 st.session_state.active_suggestions = suggestions
-                st.session_state.last_products = product_names
+                st.session_state.last_products = [] if "rate limit" in reply.lower() else product_names
                 st.rerun()
             except Exception as e:
                 st.error(f"Error generating response: {e}")
