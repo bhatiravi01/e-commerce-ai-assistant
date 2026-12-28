@@ -365,12 +365,14 @@
 import os
 import re
 import json
+from typing import Annotated, TypedDict
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.runnables import RunnableLambda
-from langchain_core.runnables.history import RunnableWithMessageHistory
-from langchain_community.chat_message_histories import ChatMessageHistory
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
+from langgraph.graph import StateGraph, START, END
+from langgraph.graph.message import add_messages
+from langgraph.checkpoint.memory import MemorySaver
 
 from flipkart.data_ingestion import get_vector_store
 from auto_db import verify_jwt_token, save_chat_message, check_rate_limit
@@ -379,17 +381,47 @@ load_dotenv()
 
 CONFIDENCE_THRESHOLD = 0.81  # Calibrated for BAAI/bge-base-en-v1.5 (products ~0.845 vs off-topic ~0.77)
 
-session_memory_store = {}
 low_confidence_streak = {}  # Tracks consecutive off-topic / < 0.81 queries per session_id
+_checkpointer = MemorySaver()
 
 
-def get_session_history(session_id: str):
-    if session_id not in session_memory_store:
-        session_memory_store[session_id] = ChatMessageHistory()
-    # Keep only the last 4 messages (2 turns) so follow-ups stay fast and never overflow Groq tokens
-    if len(session_memory_store[session_id].messages) > 4:
-        session_memory_store[session_id].messages = session_memory_store[session_id].messages[-4:]
-    return session_memory_store[session_id]
+class ChatState(TypedDict):
+    messages: Annotated[list[BaseMessage], add_messages]
+    system_prompt: str
+    context: str
+    model_name: str
+
+
+def _build_chat_graph(checkpointer: MemorySaver):
+    def call_model(state: ChatState):
+        llm = ChatGroq(
+            model_name=state["model_name"],
+            temperature=0.2,
+            api_key=os.getenv("GROQ_API_KEY")
+        )
+        history = state["messages"][:-1]
+        current_msg = state["messages"][-1]
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", state["system_prompt"]),
+            MessagesPlaceholder(variable_name="chat_history"),
+            ("human", "{input}")
+        ])
+        chain = prompt | llm
+        res = chain.invoke({
+            "context": state.get("context", "NO_CONTEXT_AVAILABLE"),
+            "chat_history": history,
+            "input": current_msg.content
+        })
+        return {"messages": [AIMessage(content=res.content)]}
+
+    graph = StateGraph(ChatState)
+    graph.add_node("model", call_model)
+    graph.add_edge(START, "model")
+    graph.add_edge("model", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+_chat_graph = _build_chat_graph(_checkpointer)
 
 
 def sanitize_text(text: str) -> str:
@@ -412,7 +444,6 @@ def apply_security_guardrails(user_input: str) -> dict:
             "message": "❌ Security Violation: Prompt intercepted by Enterprise Security Policy."
         }
 
-    # PII Obfuscation
     text = re.sub(r'[\w\.-]+@[\w\.-]+\.\w+', '[EMAIL_REDACTED]', text)
     text = re.sub(r'\b\d{10}\b', '[PHONE_REDACTED]', text)
     text = re.sub(r'\b\d{16}\b', '[CARD_REDACTED]', text)
@@ -430,8 +461,8 @@ Return ONLY one word from: GREETING, SHOPPING_QUERY, OFF_TOPIC
 
 Rules:
 - Coding (python, binary search), weather, recipes, math, sports trivia -> OFF_TOPIC
-- ANY product category (phones, laptops, earbuds, shoes, stationery, shirts, pants, nail paints, makeup, fashion, books, home/kitchen) OR Hinglish/English availability questions ("tere paas X hai?", "do you have X?", "suggest top 5") -> SHOPPING_QUERY
-- Simple hellos like "hi", "hello", "hey" (without any product ask) -> GREETING"""
+- Buying, comparing, reviewing, or asking about products (phones, laptops, earbuds, shoes, stationery) -> SHOPPING_QUERY
+- Simple hellos like "hi", "hello", "hey" -> GREETING"""
         res = llm.invoke(prompt)
         label = res.content.strip().upper()
         for valid in ("GREETING", "OFF_TOPIC", "SHOPPING_QUERY"):
@@ -461,30 +492,24 @@ def is_catalog_match(user_query: str, docs: list) -> bool:
 
 
 def extract_recommended_products(llm, assistant_reply: str) -> list[str]:
-    """Extracts up to 5 exact product names via regex (0 API calls, instant speed)."""
-    names = []
-    # 1. Extract from Markdown table column 2: | 1 | **Realme Narzo 50 Pro 5G** (₹18,999) | ...
-    for line in assistant_reply.splitlines():
-        if "|" in line and not line.strip().startswith("| #") and "---" not in line:
-            parts = [p.strip() for p in line.split("|") if p.strip()]
-            if len(parts) >= 2 and parts[0].isdigit():
-                raw = re.sub(r'\(.*?\)', '', parts[1])
-                raw = re.sub(r'[\*`]', '', raw).strip()
-                if len(raw) >= 3 and raw not in names:
-                    names.append(raw)
-    if names:
-        return names[:5]
+    """Extracts up to 5 exact product names from the assistant response for image + Flipkart URL lookup."""
+    try:
+        prompt = f"""Extract up to 5 exact product names recommended in this shopping answer.
+Answer:
+\"\"\"{assistant_reply[:1800]}\"\"\"
 
-    # 2. Fallback: extract bolded product names from bullet/verdict lines
-    ignore = {
-        "quick verdict", "pros", "cons", "pros & cons", "key specs", "best for",
-        "low confidence", "out of domain", "customer review highlights", "note", "tip"
-    }
-    for m in re.findall(r'\*\*([A-Z][A-Za-z0-9\s\+\-]{3,40})\*\*', assistant_reply):
-        clean = m.strip()
-        if clean.lower() not in ignore and clean not in names:
-            names.append(clean)
-    return names[:5]
+Return ONLY a valid JSON array of product name strings (no numbers, no descriptions).
+Example: ["Samsung Galaxy M35 5G", "Realme P1 5G", "iQOO Z9x 5G"]"""
+        res = llm.invoke(prompt)
+        match = re.search(r'\[.*\]', res.content.strip(), re.DOTALL)
+        if match:
+            items = json.loads(match.group(0))
+            if isinstance(items, list):
+                cleaned = [str(x).strip(" *-#0123456789.") for x in items if str(x).strip()]
+                return cleaned[:5]
+    except Exception:
+        pass
+    return []
 
 
 def generate_llm_dynamic_suggestions(llm, user_query: str, product_context: str) -> list:
@@ -518,13 +543,11 @@ Return ONLY a valid JSON array of 3 strings. Example format:
 class ECommerceRAGEngine:
     def __init__(self):
         self.vstore = get_vector_store()
-        # Active Fast Production Model on Groq
         self.fast_llm = ChatGroq(
             model_name="openai/gpt-oss-20b",
             temperature=0.2,
             api_key=os.getenv("GROQ_API_KEY")
         )
-        # Active Deep Reasoning Model on Groq
         self.deep_llm = ChatGroq(
             model_name="openai/gpt-oss-120b",
             temperature=0.2,
@@ -557,10 +580,9 @@ class ECommerceRAGEngine:
             or "vs" in low_query
             or "best" in low_query
         )
-        selected_llm = self.deep_llm if is_complex_query else self.fast_llm
+        active_model_id = "openai/gpt-oss-120b" if is_complex_query else "openai/gpt-oss-20b"
         active_model_name = "GPT-OSS-120B" if is_complex_query else "GPT-OSS-20B"
 
-        # --- Fast LLM Intent Routing ---
         intent = route_intent(self.fast_llm, clean_text)
 
         greeting_words = ["hi", "hello", "hey", "how are you", "my name is", "who are you"]
@@ -570,6 +592,7 @@ class ECommerceRAGEngine:
         )
 
         product_names = []
+        thread_cfg = {"configurable": {"thread_id": session_id}}
 
         if intent == "OFF_TOPIC":
             streak = low_confidence_streak.get(session_id, 0) + 1
@@ -603,41 +626,21 @@ class ECommerceRAGEngine:
 
         if is_general_greeting:
             low_confidence_streak[session_id] = 0
-            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant. 
+            system_prompt = f"""You are the Enterprise AI Shopping Assistant. 
 YOUR NAME IS NOT {user_display_name}. {user_display_name} IS THE USER/CUSTOMER.
 Always greet the customer as "Hi {user_display_name}!" 
 Be warm and ask how you can help them find smartphones, stationeries, notebooks, laptops, clothing, or any product specs today."""
 
-            prompt = ChatPromptTemplate.from_messages([
-                ("system", SYSTEM_PROMPT),
-                MessagesPlaceholder(variable_name="chat_history"),
-                ("human", "{input}")
-            ])
-
-            chain = prompt | self.fast_llm
-            chain_with_history = RunnableWithMessageHistory(
-                chain,
-                get_session_history,
-                input_messages_key="input",
-                history_messages_key="chat_history"
+            state_out = _chat_graph.invoke(
+                {
+                    "messages": [HumanMessage(content=clean_text)],
+                    "system_prompt": system_prompt,
+                    "context": "NO_CONTEXT_AVAILABLE",
+                    "model_name": "openai/gpt-oss-20b"
+                },
+                config=thread_cfg
             )
-
-            try:
-                response = chain_with_history.invoke(
-                    {"input": clean_text},
-                    config={"configurable": {"session_id": session_id}}
-                )
-                bot_output = response.content
-            except Exception as e:
-                if "rate_limit" in str(e).lower() or "429" in str(e):
-                    return (
-                        "⏳ **Groq API rate limit hit.** Please wait 15–30 seconds and try again.",
-                        ["💡 Retry this query", "💡 Try a shorter question"],
-                        "Rate-Limited",
-                        []
-                    )
-                raise e
-
+            bot_output = state_out["messages"][-1].content
             suggestions = [
                 "💡 Show trending deals today",
                 "💡 Recommend stationeries & office supplies",
@@ -653,7 +656,6 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
                 avg_score = sum(float(score) for _, score in docs_and_scores) / len(docs_and_scores)
                 confidence_pct = round(max(0.0, min(100.0, avg_score * 100)), 1)
             else:
-                avg_score = 0.0
                 confidence_pct = 0.0
 
             low_confidence_streak[session_id] = 0
@@ -661,16 +663,20 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
             badge_mode = "Catalog-Verified" if catalog_hit else "General Picks"
             confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
 
-            SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
+            if docs and catalog_hit:
+                context_str = "\n\n".join(f"Product Spec: {sanitize_text(d.page_content)}" for d in docs)
+            else:
+                context_str = "NO_CONTEXT_AVAILABLE"
+
+            system_prompt = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
 Guidelines:
 1. NEVER claim your name is {user_display_name}. Greet them naturally if needed ("Hi {user_display_name}!").
-2. Understand common Indian English / Hinglish typos automatically (e.g., "naipents" -> nail polish/nail paint, "paints" -> pants/trousers, "shirst" -> shirts).
-3. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for. Ignore unrelated items from earlier chat history (e.g., notebooks/pens when the user switched to shirts, pants, or nail paints).
-4. HYBRID RAG MODE: {badge_mode}
+2. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for.
+3. HYBRID RAG MODE: {badge_mode}
    - If "Catalog-Verified", use exact specs & include a short **Customer Review Highlights** section from the CONTEXT below.
-   - If "General Picks", recommend the best current real products in India (available on Flipkart) using general e-commerce knowledge. NEVER say "our catalog only includes...", "aren't part of our inventory", or refuse a shopping request!
-5. NEVER generate fake image links or external URLs (the app attaches real product photos and Flipkart links automatically).
-6. BUYER-FOCUSED FORMATTING:
+   - If "General Picks", recommend the best current real products using general e-commerce knowledge. Do NOT mention missing reviews, un-uploaded data, or backend limitations.
+4. NEVER generate fake image links or external URLs (the app attaches real product photos and Flipkart links automatically).
+5. BUYER-FOCUSED FORMATTING:
    - Start with a crisp 1-line summary.
    - Add a clean Markdown comparison table with columns: `# | Product (Approx. Price) | Key Specs | Battery / Feature | Best For` (NO `<br>` or raw HTML tags).
    - Follow with a short **Pros & Cons** breakdown for the top picks so the buyer can easily decide.
@@ -679,69 +685,19 @@ Guidelines:
 CONTEXT:
 {{context}}"""
 
-            prompt = ChatPromptTemplate.from_messages([
-                ("system", SYSTEM_PROMPT),
-                MessagesPlaceholder(variable_name="chat_history"),
-                ("human", "{input}")
-            ])
-
-            context_str = ""
-
-            def format_context(inputs):
-                nonlocal context_str
-                if docs and catalog_hit:
-                    cleaned_docs = [f"Product Spec: {sanitize_text(d.page_content)}" for d in docs]
-                    context_str = "\n\n".join(cleaned_docs)
-                else:
-                    context_str = "NO_CONTEXT_AVAILABLE"
-                return {
+            state_out = _chat_graph.invoke(
+                {
+                    "messages": [HumanMessage(content=clean_text)],
+                    "system_prompt": system_prompt,
                     "context": context_str,
-                    "input": inputs["input"],
-                    "chat_history": inputs.get("chat_history", [])
-                }
-
-            chain = RunnableLambda(format_context) | prompt | selected_llm
-            chain_with_history = RunnableWithMessageHistory(
-                chain,
-                get_session_history,
-                input_messages_key="input",
-                history_messages_key="chat_history"
+                    "model_name": active_model_id
+                },
+                config=thread_cfg
             )
-
-            try:
-                response = chain_with_history.invoke(
-                    {"input": clean_text},
-                    config={"configurable": {"session_id": session_id}}
-                )
-            except Exception as e:
-                if "rate_limit" in str(e).lower() or "429" in str(e):
-                    fallback_chain = RunnableLambda(format_context) | prompt | self.fast_llm
-                    fallback_with_history = RunnableWithMessageHistory(
-                        fallback_chain,
-                        get_session_history,
-                        input_messages_key="input",
-                        history_messages_key="chat_history"
-                    )
-                    try:
-                        response = fallback_with_history.invoke(
-                            {"input": clean_text},
-                            config={"configurable": {"session_id": session_id}}
-                        )
-                        active_model_name = "GPT-OSS-20B (Fallback)"
-                        confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
-                    except Exception:
-                        return (
-                            "⏳ **Groq API rate limit hit.** Please wait 15–30 seconds and try again.",
-                            ["💡 Retry this query", "💡 Try a shorter question"],
-                            "Rate-Limited",
-                            []
-                        )
-                else:
-                    raise e
-
-            bot_output = sanitize_text(response.content)
+            bot_output = sanitize_text(state_out["messages"][-1].content)
             product_names = extract_recommended_products(self.fast_llm, bot_output)
-            suggestions = generate_llm_dynamic_suggestions(self.fast_llm, clean_text, context_str)
+            llm_for_sug = self.deep_llm if is_complex_query else self.fast_llm
+            suggestions = generate_llm_dynamic_suggestions(llm_for_sug, clean_text, context_str)
 
         save_chat_message(username, session_id, "user", user_query)
         save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)

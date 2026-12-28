@@ -196,6 +196,10 @@ import requests
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote_plus
 from ddgs import DDGS
+import warnings
+from langchain_core._api.deprecation import LangChainDeprecationWarning
+
+warnings.filterwarnings("ignore", category=LangChainDeprecationWarning)
 
 from flipkart.retrieval_generation import ECommerceRAGEngine, extract_recommended_products
 from auto_db import (
