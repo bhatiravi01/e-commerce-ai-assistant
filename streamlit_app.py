@@ -184,7 +184,6 @@
 #   st.markdown("This chatbot helps you find products on Flipkart. Ask about:")
 #   st.markdown("- Product recommendations")
 #   st.markdown("- Product features")
-
 import streamlit as st
 import uuid
 import time
@@ -196,8 +195,9 @@ from ddgs import DDGS
 
 from flipkart.retrieval_generation import ECommerceRAGEngine
 from auto_db import (
-    register_user,
     login_user,
+    send_signup_otp,
+    verify_signup_otp_and_register,
     send_password_reset_otp,
     verify_otp_and_reset_password,
     load_user_chat_history,
@@ -233,40 +233,51 @@ if "last_products" not in st.session_state:
 
 
 BAD_URL_WORDS = (
-    "placeholder", "no-image", "noimage", "default", "missing",
-    "blank", "spacer", "printer", "laserjet"
+    "placeholder", "no-image", "noimage", "default", "missing", "blank",
+    "spacer", "printer", "laserjet", "meme", "boredpanda", "reddit",
+    "red-carpet", "carpet", "vma", "grammy", "celebrity", "actor", "actress",
+    "wallpaper", "stock", "vecteezy", "shutterstock", "istock", "cat"
 )
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_product_media(product_name: str) -> dict:
-    """Fetches up to 3 product photos (thumbnail bytes first, then full image) + Flipkart URL."""
+    """Fetches up to 3 relevant product photos (bytes) with strict filtering + Flipkart URL."""
     images = []
     flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     }
 
+    # Build clean matching tokens from product name
+    stop = {"the", "and", "for", "with", "edition", "pocket", "reader", "textbook", "class", "5g", "4g", "pro", "plus"}
+    clean_name = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in product_name.lower())
+    tokens = [t for t in clean_name.split() if len(t) >= 3 and t not in stop]
+
     try:
         with DDGS() as ddgs:
-            img_results = list(ddgs.images(f"{product_name} product photo", max_results=10))
+            img_results = list(ddgs.images(f'"{product_name}" buy flipkart OR amazon', max_results=12))
             for r in img_results:
                 title = (r.get("title") or "").lower()
                 img_url = r.get("image") or ""
                 thumb_url = r.get("thumbnail") or ""
                 combined = f"{title} {img_url.lower()}"
 
+                # Block memes, celebrities, red carpet, watermarks, placeholders
                 if any(bad in combined for bad in BAD_URL_WORDS):
                     continue
 
-                # Try DuckDuckGo thumbnail first (fast & rarely blocked), then full image
+                # Strict relevance: at least 1 key token from product name must appear in title/url
+                if tokens and not any(t in combined for t in tokens):
+                    continue
+
                 for candidate in (thumb_url, img_url):
                     if not candidate or not candidate.startswith("http"):
                         continue
                     try:
                         resp = requests.get(candidate, timeout=3, headers=headers)
                         ctype = resp.headers.get("Content-Type", "")
-                        if resp.status_code == 200 and "image" in ctype and len(resp.content) > 3000:
+                        if resp.status_code == 200 and "image" in ctype and len(resp.content) > 4000:
                             images.append(resp.content)
                             break
                     except Exception:
@@ -305,7 +316,7 @@ def render_product_gallery(product_names: list[str]):
                     except Exception:
                         pass
             else:
-                st.caption("Preview images unavailable right now — use the Flipkart link above.")
+                st.caption("Preview images unavailable — use the Flipkart link above.")
 
 
 # --- PERMANENT CLEAN SHOPMAX-STYLE LIGHT THEME ---
@@ -320,12 +331,20 @@ html, body, [class*="css"], .stApp {
 }
 
 header[data-testid="stHeader"] {
-    background-color: #F7F5FC !important;
+    background-color: transparent !important;
     border-bottom: none !important;
 }
-#MainMenu, footer, [data-testid="stToolbar"] {
+#MainMenu, footer {
     visibility: hidden !important;
-    height: 0px !important;
+}
+[data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"] {
+    visibility: visible !important;
+    display: flex !important;
+    background: #FFFFFF !important;
+    border: 1.5px solid #E5E0F5 !important;
+    border-radius: 10px !important;
+    color: #6D28D9 !important;
+    box-shadow: 0 4px 12px rgba(109, 40, 217, 0.14) !important;
 }
 
 .block-container {
@@ -641,7 +660,6 @@ if not st.session_state.authenticated:
 
     with right_col:
         with st.container(border=True):
-            # Clean Pill Switcher (Login / Sign Up)
             m1, m2 = st.columns(2)
             with m1:
                 if st.button(
@@ -690,21 +708,33 @@ if not st.session_state.authenticated:
 
             elif st.session_state.auth_mode == "Sign Up":
                 st.markdown("### Create Your Account")
-                st.caption("Join AGChatbot for faster product discovery.")
+                st.caption("Verify your email with a 6-digit OTP to join AGChatbot.")
                 new_fname = st.text_input("Full Name", key="reg_fname", placeholder="Enter your full name")
                 new_user = st.text_input("Username", key="reg_user", placeholder="Choose a username")
-                new_email = st.text_input("Email Address", key="reg_email", placeholder="you@example.com")
+                new_email = st.text_input("Email Address", key="reg_email", placeholder="you@gmail.com")
                 new_pass = st.text_input("Password", type="password", key="reg_pass", placeholder="Create a password")
 
-                if st.button("Create Account →", type="primary", use_container_width=True):
-                    if new_fname.strip() and new_user.strip() and new_email.strip() and new_pass.strip():
-                        success, msg = register_user(new_user, new_fname, new_email, new_pass)
-                        if success:
+                if st.button("Send Verification OTP", use_container_width=True):
+                    if new_user.strip() and new_email.strip():
+                        ok, msg = send_signup_otp(new_user, new_email)
+                        if ok:
                             st.success(msg)
                         else:
                             st.error(msg)
                     else:
-                        st.warning("Please fill in all required fields.")
+                        st.warning("Please enter Username and Email first.")
+
+                signup_otp = st.text_input("Enter 6-Digit OTP", key="reg_otp", placeholder="123456")
+
+                if st.button("Verify & Create Account →", type="primary", use_container_width=True):
+                    if all(x.strip() for x in (new_fname, new_user, new_email, new_pass, signup_otp)):
+                        ok, msg = verify_signup_otp_and_register(new_user, new_fname, new_email, new_pass, signup_otp)
+                        if ok:
+                            st.success(msg)
+                        else:
+                            st.error(msg)
+                    else:
+                        st.warning("Please fill in all fields including the OTP.")
 
             else:  # Reset Password
                 st.markdown("### Forgot Password?")
