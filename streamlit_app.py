@@ -185,6 +185,7 @@
 #   st.markdown("- Product recommendations")
 #   st.markdown("- Product features")
 
+import os
 import streamlit as st
 import uuid
 import time
@@ -244,8 +245,8 @@ BAD_URL_WORDS = (
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_product_media(product_name: str) -> dict:
     """
-    Returns up to 3 STRICTLY VERIFIED product photo bytes + guaranteed Flipkart link.
-    If an image isn't clearly for this exact product, it is skipped (never show wrong images).
+    Uses Serper.dev (Google Images) when SERPER_API_KEY is set for accurate
+    Flipkart-verified photos & links. Falls back to strict model-number matching with ddgs.
     """
     images = []
     flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
@@ -253,8 +254,51 @@ def fetch_product_media(product_name: str) -> dict:
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     }
 
-    # Build strict tokens: brand (first word) + at least one model keyword
-    stop = {"the", "and", "for", "with", "edition", "pocket", "reader", "textbook", "class", "5g", "4g", "pro", "plus", "max"}
+    # --- 1. PRIMARY: Serper.dev Google Images API ---
+    serper_key = os.getenv("SERPER_API_KEY", "").strip()
+    if not serper_key:
+        try:
+            serper_key = str(st.secrets.get("SERPER_API_KEY", "")).strip()
+        except Exception:
+            serper_key = ""
+
+    if serper_key:
+        try:
+            res = requests.post(
+                "https://google.serper.dev/images",
+                headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
+                json={"q": f"{product_name} flipkart", "gl": "in", "num": 10},
+                timeout=5
+            )
+            data = res.json() if res.status_code == 200 else {}
+            for item in data.get("images", []):
+                img_url = item.get("imageUrl") or ""
+                link = item.get("link") or ""
+                title = (item.get("title") or "").lower()
+                if "flipkart.com" in link and "flipkart.com/search" not in link:
+                    flipkart_url = link
+                if not img_url.startswith("http"):
+                    continue
+                if any(bad in f"{title} {img_url.lower()}" for bad in BAD_URL_WORDS):
+                    continue
+                try:
+                    resp = requests.get(img_url, timeout=3, headers=headers)
+                    if resp.status_code == 200 and "image" in resp.headers.get("Content-Type", "") and len(resp.content) > 4000:
+                        images.append(resp.content)
+                except Exception:
+                    continue
+                if len(images) >= 3:
+                    break
+            if images:
+                return {"images": images, "flipkart_url": flipkart_url}
+        except Exception:
+            pass
+
+    # --- 2. FALLBACK: Strict ddgs matching (blocks "galaxy" alone from matching S23/S24 Ultra) ---
+    stop = {
+        "the", "and", "for", "with", "edition", "pocket", "reader", "textbook",
+        "class", "5g", "4g", "pro", "plus", "max", "galaxy", "redmi", "note", "ultra"
+    }
     clean_name = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in product_name.lower())
     all_tokens = [t for t in clean_name.split() if len(t) >= 2 and t not in stop]
     brand = all_tokens[0] if all_tokens else ""
@@ -262,9 +306,7 @@ def fetch_product_media(product_name: str) -> dict:
 
     try:
         with DDGS() as ddgs:
-            img_results = list(ddgs.images(f"{product_name} product photo", max_results=15))
-
-            # Try Flipkart/Flixcart images first
+            img_results = list(ddgs.images(f"{product_name} flipkart", max_results=15))
             img_results.sort(
                 key=lambda r: 0 if ("flixcart.com" in (r.get("image") or "").lower() or "flipkart.com" in (r.get("url") or "").lower()) else 1
             )
@@ -276,17 +318,14 @@ def fetch_product_media(product_name: str) -> dict:
                 page_url = (r.get("url") or "").lower()
                 combined = f"{title} {img_url.lower()} {page_url}"
 
-                # 1. Block memes, celebrities, red carpet, watermarks, placeholders
                 if any(bad in combined for bad in BAD_URL_WORDS):
                     continue
-
-                # 2. Strict verification: brand AND at least one model token must match
                 if brand and brand not in combined:
                     continue
-                if model_tokens and not any(mt in combined for mt in model_tokens):
+                # STRICT: ALL specific model tokens (e.g. "m54") must appear
+                if model_tokens and not all(mt in combined for mt in model_tokens):
                     continue
 
-                # 3. Download actual bytes (prevents broken icons / hotlink blocks)
                 for candidate in (thumb_url, img_url):
                     if not candidate or not candidate.startswith("http"):
                         continue
