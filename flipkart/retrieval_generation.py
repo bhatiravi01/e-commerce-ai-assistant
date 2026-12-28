@@ -381,8 +381,13 @@ load_dotenv()
 
 CONFIDENCE_THRESHOLD = 0.81  # Calibrated for BAAI/bge-base-en-v1.5 (products ~0.845 vs off-topic ~0.77)
 
-low_confidence_streak = {}  # Tracks consecutive off-topic / < 0.81 queries per session_id
+low_confidence_streak = {}
 _checkpointer = MemorySaver()
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "429" in msg or "rate_limit" in msg or "rate limit" in msg
 
 
 class ChatState(TypedDict):
@@ -394,11 +399,7 @@ class ChatState(TypedDict):
 
 def _build_chat_graph(checkpointer: MemorySaver):
     def call_model(state: ChatState):
-        llm = ChatGroq(
-            model_name=state["model_name"],
-            temperature=0.2,
-            api_key=os.getenv("GROQ_API_KEY")
-        )
+        api_key = os.getenv("GROQ_API_KEY")
         history = state["messages"][:-1]
         current_msg = state["messages"][-1]
         prompt = ChatPromptTemplate.from_messages([
@@ -406,13 +407,22 @@ def _build_chat_graph(checkpointer: MemorySaver):
             MessagesPlaceholder(variable_name="chat_history"),
             ("human", "{input}")
         ])
-        chain = prompt | llm
-        res = chain.invoke({
+        inputs = {
             "context": state.get("context", "NO_CONTEXT_AVAILABLE"),
             "chat_history": history,
             "input": current_msg.content
-        })
-        return {"messages": [AIMessage(content=res.content)]}
+        }
+        primary_model = state["model_name"]
+        try:
+            llm = ChatGroq(model_name=primary_model, temperature=0.2, api_key=api_key)
+            res = (prompt | llm).invoke(inputs)
+            return {"messages": [AIMessage(content=res.content)]}
+        except Exception as e:
+            if primary_model != "openai/gpt-oss-20b" and _is_rate_limit_error(e):
+                fallback_llm = ChatGroq(model_name="openai/gpt-oss-20b", temperature=0.2, api_key=api_key)
+                res = (prompt | fallback_llm).invoke(inputs)
+                return {"messages": [AIMessage(content=res.content)]}
+            raise
 
     graph = StateGraph(ChatState)
     graph.add_node("model", call_model)
@@ -493,6 +503,8 @@ def is_catalog_match(user_query: str, docs: list) -> bool:
 
 def extract_recommended_products(llm, assistant_reply: str) -> list[str]:
     """Extracts up to 5 exact product names from the assistant response for image + Flipkart URL lookup."""
+    if not assistant_reply or "rate limit" in assistant_reply.lower():
+        return []
     try:
         prompt = f"""Extract up to 5 exact product names recommended in this shopping answer.
 Answer:
@@ -531,7 +543,8 @@ Return ONLY a valid JSON array of 3 strings. Example format:
             if isinstance(suggestions, list) and len(suggestions) > 0:
                 return [s if s.startswith("💡") else f"💡 {s}" for s in suggestions[:3]]
     except Exception as e:
-        print(f"Dynamic Suggestion Engine Warning: {e}")
+        if not _is_rate_limit_error(e):
+            print(f"Dynamic Suggestion Engine Warning: {e}")
 
     return [
         "💡 Compare with alternative brands",
@@ -624,51 +637,52 @@ class ECommerceRAGEngine:
             save_chat_message(username, session_id, "assistant", bot_output, confidence=20.0)
             return bot_output, suggestions, "20.0% · Off-Topic", []
 
-        if is_general_greeting:
-            low_confidence_streak[session_id] = 0
-            system_prompt = f"""You are the Enterprise AI Shopping Assistant. 
+        try:
+            if is_general_greeting:
+                low_confidence_streak[session_id] = 0
+                system_prompt = f"""You are the Enterprise AI Shopping Assistant. 
 YOUR NAME IS NOT {user_display_name}. {user_display_name} IS THE USER/CUSTOMER.
 Always greet the customer as "Hi {user_display_name}!" 
 Be warm and ask how you can help them find smartphones, stationeries, notebooks, laptops, clothing, or any product specs today."""
 
-            state_out = _chat_graph.invoke(
-                {
-                    "messages": [HumanMessage(content=clean_text)],
-                    "system_prompt": system_prompt,
-                    "context": "NO_CONTEXT_AVAILABLE",
-                    "model_name": "openai/gpt-oss-20b"
-                },
-                config=thread_cfg
-            )
-            bot_output = state_out["messages"][-1].content
-            suggestions = [
-                "💡 Show trending deals today",
-                "💡 Recommend stationeries & office supplies",
-                "💡 Show best value budget products"
-            ]
-            confidence_pct = 100.0
-            confidence_score = f"100% Match ({active_model_name})"
-        else:
-            docs_and_scores = self.vstore.similarity_search_with_score(clean_text, k=5)
-            docs = [doc for doc, score in docs_and_scores]
-
-            if docs_and_scores:
-                avg_score = sum(float(score) for _, score in docs_and_scores) / len(docs_and_scores)
-                confidence_pct = round(max(0.0, min(100.0, avg_score * 100)), 1)
+                state_out = _chat_graph.invoke(
+                    {
+                        "messages": [HumanMessage(content=clean_text)],
+                        "system_prompt": system_prompt,
+                        "context": "NO_CONTEXT_AVAILABLE",
+                        "model_name": "openai/gpt-oss-20b"
+                    },
+                    config=thread_cfg
+                )
+                bot_output = state_out["messages"][-1].content
+                suggestions = [
+                    "💡 Show trending deals today",
+                    "💡 Recommend stationeries & office supplies",
+                    "💡 Show best value budget products"
+                ]
+                confidence_pct = 100.0
+                confidence_score = f"100% Match ({active_model_name})"
             else:
-                confidence_pct = 0.0
+                docs_and_scores = self.vstore.similarity_search_with_score(clean_text, k=5)
+                docs = [doc for doc, score in docs_and_scores]
 
-            low_confidence_streak[session_id] = 0
-            catalog_hit = is_catalog_match(clean_text, docs)
-            badge_mode = "Catalog-Verified" if catalog_hit else "General Picks"
-            confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
+                if docs_and_scores:
+                    avg_score = sum(float(score) for _, score in docs_and_scores) / len(docs_and_scores)
+                    confidence_pct = round(max(0.0, min(100.0, avg_score * 100)), 1)
+                else:
+                    confidence_pct = 0.0
 
-            if docs and catalog_hit:
-                context_str = "\n\n".join(f"Product Spec: {sanitize_text(d.page_content)}" for d in docs)
-            else:
-                context_str = "NO_CONTEXT_AVAILABLE"
+                low_confidence_streak[session_id] = 0
+                catalog_hit = is_catalog_match(clean_text, docs)
+                badge_mode = "Catalog-Verified" if catalog_hit else "General Picks"
+                confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
 
-            system_prompt = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
+                if docs and catalog_hit:
+                    context_str = "\n\n".join(f"Product Spec: {sanitize_text(d.page_content)}" for d in docs)
+                else:
+                    context_str = "NO_CONTEXT_AVAILABLE"
+
+                system_prompt = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
 Guidelines:
 1. NEVER claim your name is {user_display_name}. Greet them naturally if needed ("Hi {user_display_name}!").
 2. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for.
@@ -685,19 +699,34 @@ Guidelines:
 CONTEXT:
 {{context}}"""
 
-            state_out = _chat_graph.invoke(
-                {
-                    "messages": [HumanMessage(content=clean_text)],
-                    "system_prompt": system_prompt,
-                    "context": context_str,
-                    "model_name": active_model_id
-                },
-                config=thread_cfg
-            )
-            bot_output = sanitize_text(state_out["messages"][-1].content)
-            product_names = extract_recommended_products(self.fast_llm, bot_output)
-            llm_for_sug = self.deep_llm if is_complex_query else self.fast_llm
-            suggestions = generate_llm_dynamic_suggestions(llm_for_sug, clean_text, context_str)
+                state_out = _chat_graph.invoke(
+                    {
+                        "messages": [HumanMessage(content=clean_text)],
+                        "system_prompt": system_prompt,
+                        "context": context_str,
+                        "model_name": active_model_id
+                    },
+                    config=thread_cfg
+                )
+                bot_output = sanitize_text(state_out["messages"][-1].content)
+                product_names = extract_recommended_products(self.fast_llm, bot_output)
+                llm_for_sug = self.deep_llm if is_complex_query else self.fast_llm
+                suggestions = generate_llm_dynamic_suggestions(llm_for_sug, clean_text, context_str)
+        except Exception as e:
+            if _is_rate_limit_error(e):
+                bot_output = (
+                    "⏳ **Groq API daily rate limit reached.** Please try again after quota resets "
+                    "or switch to another Groq API key/tier."
+                )
+                suggestions = [
+                    "💡 Retry after rate limit resets",
+                    "💡 Check Groq Console quota"
+                ]
+                confidence_pct = 0.0
+                confidence_score = "Rate-Limited"
+                product_names = []
+            else:
+                raise
 
         save_chat_message(username, session_id, "user", user_query)
         save_chat_message(username, session_id, "assistant", bot_output, confidence=confidence_pct)

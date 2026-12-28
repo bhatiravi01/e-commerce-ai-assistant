@@ -187,6 +187,7 @@
 
 import os
 import re
+import warnings
 import streamlit as st
 import uuid
 import time
@@ -196,12 +197,10 @@ import requests
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote_plus
 from ddgs import DDGS
-import warnings
 from langchain_core._api.deprecation import LangChainDeprecationWarning
 
 warnings.filterwarnings("ignore", category=LangChainDeprecationWarning)
 
-from flipkart.retrieval_generation import ECommerceRAGEngine, extract_recommended_products
 from auto_db import (
     login_user,
     send_signup_otp,
@@ -262,7 +261,7 @@ def get_requested_image_count(user_text: str, default: int = 5) -> int:
     low = (user_text or "").lower()
     m = re.search(r'(\d+)\s*(?:images?|photos?|pics?|pictures?)', low)
     if m:
-        return min(max(int(m.group(1)), 1), 10)  # Cap at 10 for speed
+        return min(max(int(m.group(1)), 1), 10)
     if any(w in low for w in ("more image", "more photo", "more pic", "aur image", "aur photo", "jyada photo", "jyada image")):
         return 8
     return default
@@ -280,7 +279,6 @@ def fetch_product_media(product_name: str, max_images: int = 5) -> dict:
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     }
 
-    # --- 1. PRIMARY: Serper.dev Google Images API ---
     serper_key = os.getenv("SERPER_API_KEY", "").strip()
     if not serper_key:
         try:
@@ -319,7 +317,6 @@ def fetch_product_media(product_name: str, max_images: int = 5) -> dict:
         except Exception:
             pass
 
-    # --- 2. FALLBACK: Strict ddgs matching (blocks "galaxy" alone from matching S23/S24 Ultra) ---
     stop = {
         "the", "and", "for", "with", "edition", "pocket", "reader", "textbook",
         "class", "5g", "4g", "pro", "plus", "max", "galaxy", "redmi", "note", "ultra"
@@ -427,7 +424,6 @@ header[data-testid="stHeader"] {
     max-width: 1140px !important;
 }
 
-/* Sidebar */
 [data-testid="stSidebar"] {
     background-color: #FFFFFF !important;
     border-right: 1px solid #E7E2F7 !important;
@@ -436,7 +432,6 @@ header[data-testid="stHeader"] {
     color: #171429;
 }
 
-/* Left Brand Panel */
 .auth-brand-panel {
     background: linear-gradient(145deg, #EDE9FE 0%, #F5F3FF 55%, #DDD6FE 100%);
     border: 1px solid #E3DCFA;
@@ -493,7 +488,6 @@ header[data-testid="stHeader"] {
     color: #2D264B;
 }
 
-/* Auth Right Card */
 div[data-testid="stVerticalBlockBorderWrapper"] {
     background: #FFFFFF !important;
     border: 1px solid #E7E2F7 !important;
@@ -502,7 +496,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     box-shadow: 0 14px 36px rgba(109, 40, 217, 0.08) !important;
 }
 
-/* Inputs */
 .stTextInput div[data-baseweb="input"] {
     background-color: #FAF9FF !important;
     border: 1.5px solid #E5E0F5 !important;
@@ -526,7 +519,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     color: #2D264B !important;
 }
 
-/* Buttons */
 .stButton > button, .stDownloadButton > button {
     background: #FFFFFF !important;
     color: #2D264B !important;
@@ -555,7 +547,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     transform: translateY(-1px) !important;
 }
 
-/* Storefront Hero Banner (Inside App) */
 .store-hero {
     background: linear-gradient(135deg, #EDE9FE 0%, #F5F3FF 55%, #DDD6FE 100%);
     border: 1px solid #E3DCFA;
@@ -592,7 +583,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     margin-bottom: 0;
 }
 
-/* Chat Messages */
 .stChatMessage {
     background: #FFFFFF !important;
     border: 1px solid #E7E2F7 !important;
@@ -606,7 +596,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     border-color: #DDD6FE !important;
 }
 
-/* Bottom Chat Input — Gemini-style Clean Floating Pill */
 [data-testid="stBottom"] {
     background: linear-gradient(180deg, rgba(247,245,252,0) 0%, #F7F5FC 35%) !important;
     border-top: none !important;
@@ -657,7 +646,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     transform: scale(1.05) !important;
 }
 
-/* Metrics */
 [data-testid="stMetric"] {
     background: #FFFFFF !important;
     border: 1px solid #E7E2F7 !important;
@@ -665,7 +653,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     padding: 18px 20px !important;
 }
 
-/* Confidence Badges */
 .conf-badge {
     display: inline-flex;
     align-items: center;
@@ -682,7 +669,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .conf-out  { background: rgba(239, 68, 68, 0.12);  color: #DC2626; border: 1px solid rgba(239, 68, 68, 0.35); }
 .meta-tag  { color: #645F7A; font-size: 0.74rem; margin-left: 8px; }
 
-/* Sidebar Profile */
 .profile-card {
     background: #F3F0FF;
     border: 1px solid #E7E2F7;
@@ -699,14 +685,18 @@ hr { border-color: #E7E2F7 !important; }
 
 @st.cache_resource
 def load_engine():
-    return ECommerceRAGEngine()
+    import importlib
+    rag_mod = importlib.import_module("flipkart.retrieval_generation")
+    return rag_mod.ECommerceRAGEngine(), rag_mod.extract_recommended_products
 
 
-rag_engine = load_engine()
+rag_engine, extract_recommended_products = load_engine()
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def cached_extract_products(assistant_text: str) -> list[str]:
+    if not assistant_text or "rate limit" in assistant_text.lower():
+        return []
     return extract_recommended_products(rag_engine.fast_llm, assistant_text)
 
 
@@ -736,6 +726,8 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
 
     if "Out of Domain" in content:
         css_class, icon, status = "conf-out", "🔴", "Out of Domain"
+    elif "Rate-Limited" in conf_str or "rate limit" in content.lower():
+        css_class, icon, status = "conf-low", "⏳", "Rate-Limited"
     elif "Off-Topic" in conf_str or "Low Confidence" in content or (conf_num is not None and conf_num < 81.0):
         css_class, icon, status = "conf-low", "🟠", "Low Confidence"
     elif "General Picks" in conf_str or "General top picks" in content:
@@ -750,7 +742,7 @@ def render_confidence_badge(content: str, conf_value, meta_text: str = ""):
     )
 
 
-# --- AUTHENTICATION PORTAL (SHOPMAX-STYLE CLEAN SPLIT WITH PHOTO) ---
+# --- AUTHENTICATION PORTAL ---
 if not st.session_state.authenticated:
     st.markdown('<div style="height: 18px;"></div>', unsafe_allow_html=True)
 
@@ -854,7 +846,7 @@ if not st.session_state.authenticated:
                     else:
                         st.warning("Please fill in all fields including the OTP.")
 
-            else:  # Reset Password
+            else:
                 st.markdown("### Forgot Password?")
                 st.caption("Verify your registered email with a 6-digit OTP.")
                 reset_email = st.text_input("Registered Email", key="rst_email", placeholder="you@example.com")
@@ -964,7 +956,6 @@ else:
         if st.button("Log Out", width="stretch"):
             logout()
 
-    # --- ADMIN TELEMETRY VIEW ---
     if view_mode == "System Telemetry (Admin)":
         st.markdown("""
 <div class="store-hero">
@@ -990,7 +981,6 @@ else:
         c3.metric("Total Queries", total_queries)
         c4.metric("Confidence Gate", "81.0% Cutoff")
 
-    # --- USER SHOPPING ASSISTANT VIEW ---
     else:
         st.markdown(f"""
 <div class="store-hero">
@@ -1026,27 +1016,6 @@ else:
                 if msg["role"] == "assistant":
                     render_confidence_badge(msg["content"], msg.get("confidence"))
 
-        # Restore product photos automatically when viewing chat history (cached — no extra Groq call on reruns)
-        if not st.session_state.last_products and history:
-            last_asst_msg = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
-            if last_asst_msg and "Low Confidence" not in last_asst_msg and "Out of Domain" not in last_asst_msg and "rate limit" not in last_asst_msg.lower():
-                st.session_state.last_products = cached_extract_products(last_asst_msg)
-
-        last_user_msg = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
-        img_limit = get_requested_image_count(last_user_msg, default=5)
-        if st.session_state.last_products:
-            render_product_gallery(st.session_state.last_products, max_images=img_limit)
-
-        if st.session_state.active_suggestions:
-            st.markdown("##### Suggested Next Questions")
-            cols = st.columns(len(st.session_state.active_suggestions))
-            for idx, sug in enumerate(st.session_state.active_suggestions):
-                clean_sug_text = sug.replace("💡 ", "").strip()
-                if cols[idx].button(sug, key=f"sug_{len(history)}_{idx}", width="stretch"):
-                    st.session_state.pending_prompt = clean_sug_text
-                    st.session_state.active_suggestions = []
-                    st.rerun()
-
         input_text = st.chat_input("Search products... (e.g., best earbuds under ₹2,000)")
 
         active_user_query = None
@@ -1062,21 +1031,44 @@ else:
                 st.markdown(active_user_query)
 
             start_time = time.time()
-            try:
-                with st.spinner("Searching products & fetching photos..."):
+            with st.spinner("Searching products & fetching photos..."):
+                try:
                     reply, suggestions, confidence, product_names = rag_engine.generate_response(
                         user_query=active_user_query,
                         session_id=st.session_state.active_session_id,
                         jwt_token=st.session_state.jwt_token
                     )
-                elapsed_time = round(time.time() - start_time, 2)
+                    elapsed_time = round(time.time() - start_time, 2)
+                    is_rate_limited = "rate limit" in reply.lower() or confidence == "Rate-Limited"
+                    st.session_state.active_suggestions = suggestions
+                    st.session_state.last_products = [] if is_rate_limited else product_names
 
-                with st.chat_message("assistant"):
-                    st.markdown(reply)
-                    render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s")
+                    with st.chat_message("assistant"):
+                        st.markdown(reply)
+                        render_confidence_badge(reply, confidence, meta_text=f"{elapsed_time}s")
 
-                st.session_state.active_suggestions = suggestions
-                st.session_state.last_products = [] if "rate limit" in reply.lower() else product_names
-                st.rerun()
-            except Exception as e:
-                st.error(f"Error generating response: {e}")
+                    img_limit = get_requested_image_count(active_user_query, default=5)
+                    if st.session_state.last_products:
+                        render_product_gallery(st.session_state.last_products, max_images=img_limit)
+                except Exception as e:
+                    st.error(f"Error generating response: {type(e).__name__}: {e}")
+        else:
+            if not st.session_state.last_products and history:
+                last_asst_msg = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+                if last_asst_msg and "Low Confidence" not in last_asst_msg and "Out of Domain" not in last_asst_msg and "rate limit" not in last_asst_msg.lower():
+                    st.session_state.last_products = cached_extract_products(last_asst_msg)
+
+            last_user_msg = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+            img_limit = get_requested_image_count(last_user_msg, default=5)
+            if st.session_state.last_products:
+                render_product_gallery(st.session_state.last_products, max_images=img_limit)
+
+        if st.session_state.active_suggestions:
+            st.markdown("##### Suggested Next Questions")
+            cols = st.columns(len(st.session_state.active_suggestions))
+            for idx, sug in enumerate(st.session_state.active_suggestions):
+                clean_sug_text = sug.replace("💡 ", "").strip()
+                if cols[idx].button(sug, key=f"sug_{len(history)}_{idx}", width="stretch"):
+                    st.session_state.pending_prompt = clean_sug_text
+                    st.session_state.active_suggestions = []
+                    st.rerun()
