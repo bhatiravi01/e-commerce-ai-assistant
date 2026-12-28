@@ -458,24 +458,30 @@ def is_catalog_match(user_query: str, docs: list) -> bool:
 
 
 def extract_recommended_products(llm, assistant_reply: str) -> list[str]:
-    """Extracts up to 5 exact product names from the assistant response for image + Flipkart URL lookup."""
-    try:
-        prompt = f"""Extract up to 5 exact product names recommended in this shopping answer.
-Answer:
-\"\"\"{assistant_reply[:1800]}\"\"\"
+    """Extracts up to 5 exact product names via regex (0 API calls, instant speed)."""
+    names = []
+    # 1. Extract from Markdown table column 2: | 1 | **Realme Narzo 50 Pro 5G** (₹18,999) | ...
+    for line in assistant_reply.splitlines():
+        if "|" in line and not line.strip().startswith("| #") and "---" not in line:
+            parts = [p.strip() for p in line.split("|") if p.strip()]
+            if len(parts) >= 2 and parts[0].isdigit():
+                raw = re.sub(r'\(.*?\)', '', parts[1])
+                raw = re.sub(r'[\*`]', '', raw).strip()
+                if len(raw) >= 3 and raw not in names:
+                    names.append(raw)
+    if names:
+        return names[:5]
 
-Return ONLY a valid JSON array of product name strings (no numbers, no descriptions).
-Example: ["Samsung Galaxy M35 5G", "Realme P1 5G", "iQOO Z9x 5G"]"""
-        res = llm.invoke(prompt)
-        match = re.search(r'\[.*\]', res.content.strip(), re.DOTALL)
-        if match:
-            items = json.loads(match.group(0))
-            if isinstance(items, list):
-                cleaned = [str(x).strip(" *-#0123456789.") for x in items if str(x).strip()]
-                return cleaned[:5]
-    except Exception:
-        pass
-    return []
+    # 2. Fallback: extract bolded product names from bullet/verdict lines
+    ignore = {
+        "quick verdict", "pros", "cons", "pros & cons", "key specs", "best for",
+        "low confidence", "out of domain", "customer review highlights", "note", "tip"
+    }
+    for m in re.findall(r'\*\*([A-Z][A-Za-z0-9\s\+\-]{3,40})\*\*', assistant_reply):
+        clean = m.strip()
+        if clean.lower() not in ignore and clean not in names:
+            names.append(clean)
+    return names[:5]
 
 
 def generate_llm_dynamic_suggestions(llm, user_query: str, product_context: str) -> list:
@@ -509,9 +515,9 @@ Return ONLY a valid JSON array of 3 strings. Example format:
 class ECommerceRAGEngine:
     def __init__(self):
         self.vstore = get_vector_store()
-        # Active Fast Production Model on Groq
+        # High-limit fast model on Groq (prevents 100 RPD rate-limit crashes)
         self.fast_llm = ChatGroq(
-            model_name="openai/gpt-oss-20b",
+            model_name="llama-3.1-8b-instant",
             temperature=0.2,
             api_key=os.getenv("GROQ_API_KEY")
         )
@@ -549,7 +555,7 @@ class ECommerceRAGEngine:
             or "best" in low_query
         )
         selected_llm = self.deep_llm if is_complex_query else self.fast_llm
-        active_model_name = "GPT-OSS-120B" if is_complex_query else "GPT-OSS-20B"
+        active_model_name = "GPT-OSS-120B" if is_complex_query else "Llama-3.1-8B"
 
         # --- Fast LLM Intent Routing ---
         intent = route_intent(self.fast_llm, clean_text)
@@ -706,7 +712,6 @@ CONTEXT:
                 )
             except Exception as e:
                 if "rate_limit" in str(e).lower() or "429" in str(e):
-                    # Automatic fallback to fast_llm if deep_llm hits Groq TPM limit
                     fallback_chain = RunnableLambda(format_context) | prompt | self.fast_llm
                     fallback_with_history = RunnableWithMessageHistory(
                         fallback_chain,
@@ -719,7 +724,7 @@ CONTEXT:
                             {"input": clean_text},
                             config={"configurable": {"session_id": session_id}}
                         )
-                        active_model_name = "GPT-OSS-20B (Fallback)"
+                        active_model_name = "Llama-3.1-8B (Fallback)"
                         confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
                     except Exception:
                         return (

@@ -877,7 +877,7 @@ else:
                         st.session_state.last_products = []
                         sess_hist = load_user_chat_history(st.session_state.username, s_id)
                         last_asst = next((m["content"] for m in reversed(sess_hist) if m["role"] == "assistant"), "")
-                        if last_asst and "Low Confidence" not in last_asst and "Out of Domain" not in last_asst and "rate limit" not in last_asst.lower():
+                        if last_asst and "Out of Domain" not in last_asst and "rate limit" not in last_asst.lower():
                             st.session_state.last_products = cached_extract_products(last_asst)
                         st.rerun()
 
@@ -983,10 +983,10 @@ else:
                 if msg["role"] == "assistant":
                     render_confidence_badge(msg["content"], msg.get("confidence"))
 
-        # Restore product photos automatically when viewing chat history (cached — no extra Groq call on reruns)
+        # Restore product photos automatically when viewing chat history (regex + cached, 0 Groq calls)
         if not st.session_state.last_products and history:
             last_asst_msg = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
-            if last_asst_msg and "Low Confidence" not in last_asst_msg and "Out of Domain" not in last_asst_msg and "rate limit" not in last_asst_msg.lower():
+            if last_asst_msg and "Out of Domain" not in last_asst_msg and "rate limit" not in last_asst_msg.lower():
                 st.session_state.last_products = cached_extract_products(last_asst_msg)
 
         last_user_msg = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
