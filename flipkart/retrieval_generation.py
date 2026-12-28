@@ -518,9 +518,9 @@ Return ONLY a valid JSON array of 3 strings. Example format:
 class ECommerceRAGEngine:
     def __init__(self):
         self.vstore = get_vector_store()
-        # High-limit fast model on Groq (prevents 100 RPD rate-limit crashes)
+        # Active Fast Production Model on Groq
         self.fast_llm = ChatGroq(
-            model_name="llama-3.1-8b-instant",
+            model_name="openai/gpt-oss-20b",
             temperature=0.2,
             api_key=os.getenv("GROQ_API_KEY")
         )
@@ -558,7 +558,7 @@ class ECommerceRAGEngine:
             or "best" in low_query
         )
         selected_llm = self.deep_llm if is_complex_query else self.fast_llm
-        active_model_name = "GPT-OSS-120B" if is_complex_query else "Llama-3.1-8B"
+        active_model_name = "GPT-OSS-120B" if is_complex_query else "GPT-OSS-20B"
 
         # --- Fast LLM Intent Routing ---
         intent = route_intent(self.fast_llm, clean_text)
@@ -727,7 +727,7 @@ CONTEXT:
                             {"input": clean_text},
                             config={"configurable": {"session_id": session_id}}
                         )
-                        active_model_name = "Llama-3.1-8B (Fallback)"
+                        active_model_name = "GPT-OSS-20B (Fallback)"
                         confidence_score = f"{confidence_pct}% · {badge_mode} ({active_model_name})"
                     except Exception:
                         return (
