@@ -240,56 +240,42 @@ BAD_URL_WORDS = (
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_product_media(product_name: str) -> dict:
-    """Fetches up to 3 verified product photo bytes (no broken icons / hotlink blocks) + Flipkart URL."""
-    images = []  # stores raw bytes so the browser never gets hotlink-blocked
+    """Fetches up to 3 product photos (thumbnail bytes first, then full image) + Flipkart URL."""
+    images = []
     flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
-
-    stop = {"5g", "4g", "pro", "plus", "max", "lite", "edition", "gb", "ram", "the", "with"}
-    tokens = [t.lower() for t in product_name.replace("-", " ").split() if len(t) >= 2 and t.lower() not in stop]
-    brand = tokens[0] if tokens else ""
-    model_tokens = tokens[1:] if len(tokens) > 1 else tokens
-
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     }
 
     try:
         with DDGS() as ddgs:
-            img_results = list(ddgs.images(f"{product_name} product photo", max_results=15))
+            img_results = list(ddgs.images(f"{product_name} product photo", max_results=10))
             for r in img_results:
-                url = r.get("image") or r.get("thumbnail") or ""
                 title = (r.get("title") or "").lower()
-                w = r.get("width") or 0
-                h = r.get("height") or 0
+                img_url = r.get("image") or ""
+                thumb_url = r.get("thumbnail") or ""
+                combined = f"{title} {img_url.lower()}"
 
-                if not url.startswith("http"):
-                    continue
-                combined = f"{title} {url.lower()}"
                 if any(bad in combined for bad in BAD_URL_WORDS):
                     continue
-                if w and h:
-                    ratio = w / float(h)
-                    if w < 200 or h < 200 or ratio < 0.6 or ratio > 1.65:
-                        continue
-                if brand and brand not in combined:
-                    continue
-                if model_tokens and not any(mt in combined for mt in model_tokens):
-                    continue
 
-                # Actually download bytes (bypasses browser hotlink blocks)
-                try:
-                    resp = requests.get(url, timeout=4, headers=headers)
-                    ctype = resp.headers.get("Content-Type", "")
-                    if resp.status_code != 200 or "image" not in ctype or len(resp.content) < 8000:
+                # Try DuckDuckGo thumbnail first (fast & rarely blocked), then full image
+                for candidate in (thumb_url, img_url):
+                    if not candidate or not candidate.startswith("http"):
                         continue
-                    images.append(resp.content)
-                except Exception:
-                    continue
+                    try:
+                        resp = requests.get(candidate, timeout=3, headers=headers)
+                        ctype = resp.headers.get("Content-Type", "")
+                        if resp.status_code == 200 and "image" in ctype and len(resp.content) > 3000:
+                            images.append(resp.content)
+                            break
+                    except Exception:
+                        continue
 
                 if len(images) >= 3:
                     break
 
-            text_results = list(ddgs.text(f"{product_name} site:flipkart.com", max_results=3))
+            text_results = list(ddgs.text(f"{product_name} site:flipkart.com", max_results=2))
             for t in text_results:
                 href = t.get("href", "")
                 if "flipkart.com" in href:
