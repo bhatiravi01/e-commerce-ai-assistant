@@ -190,6 +190,7 @@ import uuid
 import time
 import json
 import sqlite3
+import requests
 from urllib.parse import quote_plus
 from ddgs import DDGS
 
@@ -231,22 +232,64 @@ if "last_products" not in st.session_state:
     st.session_state.last_products = []
 
 
+BAD_URL_WORDS = (
+    "placeholder", "no-image", "noimage", "default", "missing",
+    "blank", "spacer", "printer", "laserjet"
+)
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_product_media(product_name: str) -> dict:
-    """Fetches up to 3 real product photos and a direct Flipkart URL (safe search fallback)."""
-    images = []
+    """Fetches up to 3 verified product photo bytes (no broken icons / hotlink blocks) + Flipkart URL."""
+    images = []  # stores raw bytes so the browser never gets hotlink-blocked
     flipkart_url = f"https://www.flipkart.com/search?q={quote_plus(product_name)}"
+
+    stop = {"5g", "4g", "pro", "plus", "max", "lite", "edition", "gb", "ram", "the", "with"}
+    tokens = [t.lower() for t in product_name.replace("-", " ").split() if len(t) >= 2 and t.lower() not in stop]
+    brand = tokens[0] if tokens else ""
+    model_tokens = tokens[1:] if len(tokens) > 1 else tokens
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
+    }
+
     try:
         with DDGS() as ddgs:
-            img_results = list(ddgs.images(f"{product_name} flipkart", max_results=5))
+            img_results = list(ddgs.images(f"{product_name} product photo", max_results=15))
             for r in img_results:
-                url = r.get("image") or r.get("thumbnail")
-                if url and url.startswith("http"):
-                    images.append(url)
+                url = r.get("image") or r.get("thumbnail") or ""
+                title = (r.get("title") or "").lower()
+                w = r.get("width") or 0
+                h = r.get("height") or 0
+
+                if not url.startswith("http"):
+                    continue
+                combined = f"{title} {url.lower()}"
+                if any(bad in combined for bad in BAD_URL_WORDS):
+                    continue
+                if w and h:
+                    ratio = w / float(h)
+                    if w < 200 or h < 200 or ratio < 0.6 or ratio > 1.65:
+                        continue
+                if brand and brand not in combined:
+                    continue
+                if model_tokens and not any(mt in combined for mt in model_tokens):
+                    continue
+
+                # Actually download bytes (bypasses browser hotlink blocks)
+                try:
+                    resp = requests.get(url, timeout=4, headers=headers)
+                    ctype = resp.headers.get("Content-Type", "")
+                    if resp.status_code != 200 or "image" not in ctype or len(resp.content) < 8000:
+                        continue
+                    images.append(resp.content)
+                except Exception:
+                    continue
+
                 if len(images) >= 3:
                     break
 
-            text_results = list(ddgs.text(f"{product_name} site:flipkart.com", max_results=2))
+            text_results = list(ddgs.text(f"{product_name} site:flipkart.com", max_results=3))
             for t in text_results:
                 href = t.get("href", "")
                 if "flipkart.com" in href:
@@ -254,6 +297,7 @@ def fetch_product_media(product_name: str) -> dict:
                     break
     except Exception:
         pass
+
     return {"images": images, "flipkart_url": flipkart_url}
 
 
@@ -269,9 +313,9 @@ def render_product_gallery(product_names: list[str]):
             l_col.link_button("View on Flipkart ↗", media["flipkart_url"], use_container_width=True)
             if media["images"]:
                 cols = st.columns(len(media["images"]))
-                for c, img_url in zip(cols, media["images"]):
+                for c, img_bytes in zip(cols, media["images"]):
                     try:
-                        c.image(img_url, use_container_width=True)
+                        c.image(img_bytes, use_container_width=True)
                     except Exception:
                         pass
             else:
