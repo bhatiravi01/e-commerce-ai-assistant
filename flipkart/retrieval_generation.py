@@ -427,8 +427,8 @@ Return ONLY one word from: GREETING, SHOPPING_QUERY, OFF_TOPIC
 
 Rules:
 - Coding (python, binary search), weather, recipes, math, sports trivia -> OFF_TOPIC
-- Buying, comparing, reviewing, or asking about products (phones, laptops, earbuds, shoes, stationery) -> SHOPPING_QUERY
-- Simple hellos like "hi", "hello", "hey" -> GREETING"""
+- ANY product category (phones, laptops, earbuds, shoes, stationery, shirts, pants, nail paints, makeup, fashion, books, home/kitchen) OR Hinglish/English availability questions ("tere paas X hai?", "do you have X?", "suggest top 5") -> SHOPPING_QUERY
+- Simple hellos like "hi", "hello", "hey" (without any product ask) -> GREETING"""
         res = llm.invoke(prompt)
         label = res.content.strip().upper()
         for valid in ("GREETING", "OFF_TOPIC", "SHOPPING_QUERY"):
@@ -644,12 +644,13 @@ Be warm and ask how you can help them find smartphones, stationeries, notebooks,
             SYSTEM_PROMPT = f"""You are the Enterprise AI Shopping Assistant serving the user "{user_display_name}".
 Guidelines:
 1. NEVER claim your name is {user_display_name}. Greet them naturally if needed ("Hi {user_display_name}!").
-2. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for.
-3. HYBRID RAG MODE: {badge_mode}
+2. Understand common Indian English / Hinglish typos automatically (e.g., "naipents" -> nail polish/nail paint, "paints" -> pants/trousers, "shirst" -> shirts).
+3. Dynamic Recommendation Rule: Tailor product specs and recommendations EXACTLY to what the user asks for. Ignore unrelated items from earlier chat history (e.g., notebooks/pens when the user switched to shirts, pants, or nail paints).
+4. HYBRID RAG MODE: {badge_mode}
    - If "Catalog-Verified", use exact specs & include a short **Customer Review Highlights** section from the CONTEXT below.
-   - If "General Picks", recommend the best current real products using general e-commerce knowledge. Do NOT mention missing reviews, un-uploaded data, or backend limitations.
-4. NEVER generate fake image links or external URLs (the app attaches real product photos and Flipkart links automatically).
-5. BUYER-FOCUSED FORMATTING:
+   - If "General Picks", recommend the best current real products in India (available on Flipkart) using general e-commerce knowledge. NEVER say "our catalog only includes...", "aren't part of our inventory", or refuse a shopping request!
+5. NEVER generate fake image links or external URLs (the app attaches real product photos and Flipkart links automatically).
+6. BUYER-FOCUSED FORMATTING:
    - Start with a crisp 1-line summary.
    - Add a clean Markdown comparison table with columns: `# | Product (Approx. Price) | Key Specs | Battery / Feature | Best For` (NO `<br>` or raw HTML tags).
    - Follow with a short **Pros & Cons** breakdown for the top picks so the buyer can easily decide.

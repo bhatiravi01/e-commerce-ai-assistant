@@ -186,6 +186,7 @@
 #   st.markdown("- Product features")
 
 import os
+import re
 import streamlit as st
 import uuid
 import time
@@ -195,7 +196,7 @@ import requests
 from urllib.parse import quote_plus
 from ddgs import DDGS
 
-from flipkart.retrieval_generation import ECommerceRAGEngine
+from flipkart.retrieval_generation import ECommerceRAGEngine, extract_recommended_products
 from auto_db import (
     login_user,
     send_signup_otp,
@@ -242,8 +243,18 @@ BAD_URL_WORDS = (
 )
 
 
+def get_requested_image_count(user_text: str, default: int = 5) -> int:
+    low = (user_text or "").lower()
+    m = re.search(r'(\d+)\s*(?:images?|photos?|pics?|pictures?)', low)
+    if m:
+        return min(max(int(m.group(1)), 1), 10)  # Cap at 10 for speed
+    if any(w in low for w in ("more image", "more photo", "more pic", "aur image", "aur photo", "jyada photo", "jyada image")):
+        return 8
+    return default
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
-def fetch_product_media(product_name: str) -> dict:
+def fetch_product_media(product_name: str, max_images: int = 5) -> dict:
     """
     Uses Serper.dev (Google Images) when SERPER_API_KEY is set for accurate
     Flipkart-verified photos & links. Falls back to strict model-number matching with ddgs.
@@ -267,7 +278,7 @@ def fetch_product_media(product_name: str) -> dict:
             res = requests.post(
                 "https://google.serper.dev/images",
                 headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
-                json={"q": f"{product_name} flipkart", "gl": "in", "num": 10},
+                json={"q": f"{product_name} flipkart", "gl": "in", "num": max(10, max_images + 4)},
                 timeout=5
             )
             data = res.json() if res.status_code == 200 else {}
@@ -287,7 +298,7 @@ def fetch_product_media(product_name: str) -> dict:
                         images.append(resp.content)
                 except Exception:
                     continue
-                if len(images) >= 3:
+                if len(images) >= max_images:
                     break
             if images:
                 return {"images": images, "flipkart_url": flipkart_url}
@@ -306,7 +317,7 @@ def fetch_product_media(product_name: str) -> dict:
 
     try:
         with DDGS() as ddgs:
-            img_results = list(ddgs.images(f"{product_name} flipkart", max_results=15))
+            img_results = list(ddgs.images(f"{product_name} flipkart", max_results=max(15, max_images + 6)))
             img_results.sort(
                 key=lambda r: 0 if ("flixcart.com" in (r.get("image") or "").lower() or "flipkart.com" in (r.get("url") or "").lower()) else 1
             )
@@ -338,7 +349,7 @@ def fetch_product_media(product_name: str) -> dict:
                     except Exception:
                         continue
 
-                if len(images) >= 3:
+                if len(images) >= max_images:
                     break
     except Exception:
         pass
@@ -346,23 +357,26 @@ def fetch_product_media(product_name: str) -> dict:
     return {"images": images, "flipkart_url": flipkart_url}
 
 
-def render_product_gallery(product_names: list[str]):
+def render_product_gallery(product_names: list[str], max_images: int = 5):
     if not product_names:
         return
     st.markdown("##### 📸 Verified Product Photos & Flipkart Links")
     for idx, pname in enumerate(product_names, start=1):
-        media = fetch_product_media(pname)
+        media = fetch_product_media(pname, max_images=max_images)
         with st.container(border=True):
             h_col, l_col = st.columns([3, 1])
             h_col.markdown(f"**{idx}. {pname}**")
             l_col.link_button("View on Flipkart ↗", media["flipkart_url"], use_container_width=True)
             if media["images"]:
-                cols = st.columns(len(media["images"]))
-                for c, img_bytes in zip(cols, media["images"]):
-                    try:
-                        c.image(img_bytes, use_container_width=True)
-                    except Exception:
-                        pass
+                imgs = media["images"]
+                for i in range(0, len(imgs), 5):
+                    chunk = imgs[i:i + 5]
+                    cols = st.columns(len(chunk))
+                    for c, img_bytes in zip(cols, chunk):
+                        try:
+                            c.image(img_bytes, use_container_width=True)
+                        except Exception:
+                            pass
             else:
                 st.caption("Exact product photos couldn't be verified — you can view live images directly on Flipkart using the button above.")
 
@@ -848,6 +862,10 @@ else:
                         st.session_state.active_session_id = s_id
                         st.session_state.active_suggestions = []
                         st.session_state.last_products = []
+                        sess_hist = load_user_chat_history(st.session_state.username, s_id)
+                        last_asst = next((m["content"] for m in reversed(sess_hist) if m["role"] == "assistant"), "")
+                        if last_asst and "Low Confidence" not in last_asst and "Out of Domain" not in last_asst:
+                            st.session_state.last_products = extract_recommended_products(rag_engine.fast_llm, last_asst)
                         st.rerun()
 
         st.markdown("---")
@@ -952,8 +970,16 @@ else:
                 if msg["role"] == "assistant":
                     render_confidence_badge(msg["content"], msg.get("confidence"))
 
+        # Restore product photos automatically when viewing chat history
+        if not st.session_state.last_products and history:
+            last_asst_msg = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+            if last_asst_msg and "Low Confidence" not in last_asst_msg and "Out of Domain" not in last_asst_msg:
+                st.session_state.last_products = extract_recommended_products(rag_engine.fast_llm, last_asst_msg)
+
+        last_user_msg = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+        img_limit = get_requested_image_count(last_user_msg, default=5)
         if st.session_state.last_products:
-            render_product_gallery(st.session_state.last_products)
+            render_product_gallery(st.session_state.last_products, max_images=img_limit)
 
         if st.session_state.active_suggestions:
             st.markdown("##### Suggested Next Questions")
